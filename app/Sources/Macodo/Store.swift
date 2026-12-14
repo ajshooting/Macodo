@@ -1,0 +1,256 @@
+import Foundation
+import Observation
+
+struct MetricInfo {
+    let key: String
+    let collector: String
+    let kind: String
+    let unit: String
+    let dimKind: String?
+    var isGauge: Bool { kind == "gauge" }
+}
+
+struct CollectorRow: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let permission: String?
+    let toggleable: Bool
+    let state: String?
+    let detail: String?
+    let errorCount: Int64
+    let lastError: String?
+    let coveredUntil: Date?
+}
+
+struct DimRow: Identifiable {
+    var id: String { key }
+    let key: String
+    let label: String?
+    let value: Double
+}
+
+struct EventRow: Identifiable {
+    let id = UUID()
+    let date: Date
+    let kind: String
+    let detail: String?
+}
+
+struct Point: Identifiable {
+    var id: Double { date.timeIntervalSince1970 }
+    let date: Date
+    let value: Double
+    let lo: Double?
+    let hi: Double?
+}
+
+enum Period: String, CaseIterable, Identifiable {
+    case today = "今日", week = "7日", month = "30日", year = "1年", all = "全期間"
+    var id: String { rawValue }
+}
+
+/// DB からの読み出し（読み取り専用）。画面は 30 秒ごとに `refresh()` する。
+@Observable
+@MainActor
+final class DataStore {
+    var error: String?
+    var metrics: [String: MetricInfo] = [:]
+    var lifetime: [String: Double] = [:]
+    var today: [String: Double] = [:]
+    var latest: [String: Double] = [:]
+    var collectors: [CollectorRow] = []
+    var events: [EventRow] = []
+    var lastFlush: Date?
+    var daemonPid: Int32?
+    var daemonAlive = false
+    var daemonVersion: String?
+    var dbBytes: Int64 = 0
+    var longestUptime: TimeInterval?
+    var keyboardLayout = "JIS"
+    var config: [String: Any] = [:]
+    var refreshedAt: Date?
+
+    private var db: Database?
+
+    private func open() throws -> Database {
+        if let db { return db }
+        let d = try Database(path: Paths.db.path)
+        db = d
+        return d
+    }
+
+    func refresh() {
+        config = ConfigFile.load()
+        dbBytes = Paths.dbBytes()
+        do {
+            let db = try open()
+            if metrics.isEmpty {
+                for r in try db.query("SELECT key, collector, kind, unit, dim_kind FROM metric") {
+                    guard let k = r[0].string else { continue }
+                    metrics[k] = MetricInfo(key: k, collector: r[1].string ?? "", kind: r[2].string ?? "counter",
+                                            unit: r[3].string ?? "", dimKind: r[4].string)
+                }
+            }
+            lifetime = dict(try db.query("SELECT key, value FROM v_lifetime_counter"))
+            let midnight = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
+            today = dict(try db.query(
+                "SELECT key, SUM(value) FROM v_sample_1m WHERE kind = 'counter' AND ts >= ? GROUP BY key", [Int64(midnight)]))
+            var lat: [String: Double] = [:]
+            for r in try db.query("""
+                SELECT key, value FROM v_sample_1m
+                WHERE kind = 'gauge' AND ts >= (SELECT MAX(ts) FROM sample_1m) - 7200 ORDER BY ts
+                """) {
+                if let k = r[0].string, let v = r[1].double { lat[k] = v }
+            }
+            latest = lat
+            collectors = try db.query("""
+                SELECT c.id, c.title, c.description, c.permission, c.toggleable, s.state, s.detail,
+                       COALESCE(s.error_count, 0), s.last_error,
+                       (SELECT end_ts FROM coverage WHERE collector = c.id ORDER BY id DESC LIMIT 1)
+                FROM collector c LEFT JOIN collector_status s ON s.collector = c.id ORDER BY c.sort_order
+                """).map { r in
+                CollectorRow(id: r[0].string ?? "", title: r[1].string ?? "", description: r[2].string ?? "",
+                             permission: r[3].string, toggleable: (r[4].int ?? 1) != 0, state: r[5].string,
+                             detail: r[6].string, errorCount: r[7].int ?? 0, lastError: r[8].string,
+                             coveredUntil: r[9].int.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+            }
+            let kv = Dictionary(uniqueKeysWithValues: try db.query("SELECT key, value FROM kv").compactMap { r -> (String, String)? in
+                guard let k = r[0].string, let v = r[1].string else { return nil }
+                return (k, v)
+            })
+            lastFlush = kv["daemon.last_flush"].flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
+            daemonPid = kv["daemon.pid"].flatMap(Int32.init)
+            daemonVersion = kv["daemon.version"]
+            daemonAlive = daemonPid.map { kill($0, 0) == 0 } ?? false
+            longestUptime = try db.query("SELECT MAX(last_seen - boot_ts) FROM boot_session").first?.first?.double
+            if let l = try db.query("SELECT detail FROM event WHERE kind = 'keyboard_layout' ORDER BY ts DESC LIMIT 1").first?.first?.string {
+                keyboardLayout = l
+            }
+            events = try db.query("SELECT ts, kind, detail FROM event ORDER BY ts DESC LIMIT 50").map { r in
+                EventRow(date: Date(timeIntervalSince1970: r[0].double ?? 0), kind: r[1].string ?? "", detail: r[2].string)
+            }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+            db = nil
+        }
+        refreshedAt = Date()
+    }
+
+    private func dict(_ rows: [[Database.Value]]) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for r in rows {
+            if let k = r[0].string, let v = r[1].double { out[k] = v }
+        }
+        return out
+    }
+
+    // MARK: - ディメンション（ランキング）
+
+    func dims(_ key: String, limit: Int = 20) -> [DimRow] {
+        guard let db = try? open() else { return [] }
+        let rows = (try? db.query(
+            "SELECT dim_key, dim_label, value FROM v_lifetime_dim WHERE key = ? ORDER BY value DESC LIMIT ?", [key, limit])) ?? []
+        return rows.map { DimRow(key: $0[0].string ?? "", label: $0[1].string, value: $0[2].double ?? 0) }
+    }
+
+    // MARK: - 時系列
+
+    private func doneUntil(_ db: Database, _ level: String) -> Double {
+        (try? db.query("SELECT done_until FROM rollup_state WHERE level = ?", [level]).first?.first?.double) ?? 0
+    }
+
+    private struct Raw {
+        let ts: Double
+        let value: Double
+        let lo: Double?
+        let hi: Double?
+        let cov: Double?
+    }
+
+    private func fetch(_ db: Database, _ table: String, _ key: String, from: Double, to: Double) -> [Raw] {
+        guard to > from else { return [] }
+        let sql = """
+            SELECT s.ts, s.value, s.min, s.max, s.cov FROM \(table) s JOIN metric m ON m.id = s.metric_id
+            WHERE m.key = ? AND s.ts >= ? AND s.ts < ? ORDER BY s.ts
+            """
+        let rows = (try? db.query(sql, [key, Int64(from), Int64(to.rounded(.up))])) ?? []
+        return rows.map { Raw(ts: $0[0].double ?? 0, value: $0[1].double ?? 0, lo: $0[2].double, hi: $0[3].double, cov: $0[4].double) }
+    }
+
+    /// 期間に合わせて粒度を選ぶ: 今日 = 5 分、7 日 / 30 日 = 1 時間、1 年 / 全期間 = 1 日。
+    /// まだロールアップされていない直近ぶんは 1 分データから集計して足す。
+    func series(_ key: String, _ period: Period) -> [Point] {
+        guard let db = try? open(), let info = metrics[key] else { return [] }
+        let now = Date().timeIntervalSince1970
+        let cal = Calendar.current
+        var raws: [Raw] = []
+        let bucket: (Double) -> Double
+        switch period {
+        case .today:
+            let from = cal.startOfDay(for: Date()).timeIntervalSince1970
+            raws = fetch(db, "sample_1m", key, from: from, to: now + 60)
+            bucket = { floor($0 / 300) * 300 }
+        case .week, .month:
+            let days: Double = period == .week ? 7 : 30
+            let from = floor((now - days * 86_400) / 3600) * 3600
+            let h = doneUntil(db, "1h")
+            raws = fetch(db, "sample_1h", key, from: from, to: h) + fetch(db, "sample_1m", key, from: max(from, h), to: now + 60)
+            bucket = { floor($0 / 3600) * 3600 }
+        case .year, .all:
+            let from = period == .year ? cal.startOfDay(for: Date(timeIntervalSinceNow: -365 * 86_400)).timeIntervalSince1970 : 0
+            let d = doneUntil(db, "1d")
+            raws = fetch(db, "sample_1d", key, from: from, to: d) + fetch(db, "sample_1m", key, from: max(from, d), to: now + 60)
+            bucket = { cal.startOfDay(for: Date(timeIntervalSince1970: $0)).timeIntervalSince1970 }
+        }
+        // 同じバケットをまとめる（counter: 合計、gauge: 時間加重平均・最小・最大）
+        var order: [Double] = []
+        var acc: [Double: (sum: Double, w: Double, lo: Double, hi: Double)] = [:]
+        for r in raws {
+            let b = bucket(r.ts)
+            let w = info.isGauge ? (r.cov ?? 1) : 1
+            let lo = r.lo ?? r.value
+            let hi = r.hi ?? r.value
+            if var a = acc[b] {
+                a.sum += info.isGauge ? r.value * w : r.value
+                a.w += w
+                a.lo = min(a.lo, lo)
+                a.hi = max(a.hi, hi)
+                acc[b] = a
+            } else {
+                order.append(b)
+                acc[b] = (info.isGauge ? r.value * w : r.value, w, lo, hi)
+            }
+        }
+        return order.compactMap { b in
+            guard let a = acc[b] else { return nil }
+            let v = info.isGauge ? (a.w > 0 ? a.sum / a.w : 0) : a.sum
+            return Point(date: Date(timeIntervalSince1970: b), value: v, lo: info.isGauge ? a.lo : nil, hi: info.isGauge ? a.hi : nil)
+        }
+    }
+
+    // MARK: - 設定
+
+    func isEnabled(_ id: String) -> Bool { ConfigFile.isEnabled(config, collector: id) }
+
+    func setEnabled(_ id: String, _ on: Bool) {
+        do {
+            try ConfigFile.setEnabled(id, on)
+            config = ConfigFile.load()
+        } catch {
+            self.error = "設定を保存できません: \(error.localizedDescription)"
+        }
+    }
+
+    func configInt(_ path: [String], default d: Int) -> Int { ConfigFile.intValue(config, path, default: d) }
+
+    func setConfigInt(_ path: [String], _ v: Int) {
+        do {
+            try ConfigFile.setInt(path, v)
+            config = ConfigFile.load()
+        } catch {
+            self.error = "設定を保存できません: \(error.localizedDescription)"
+        }
+    }
+}
