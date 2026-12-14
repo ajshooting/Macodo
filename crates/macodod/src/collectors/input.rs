@@ -168,7 +168,7 @@ impl InputHub {
                     cgevent::request_listen_access();
                 }
                 return Err(CollectError::Permission(
-                    "入力監視の許可がありません（システム設定 > プライバシーとセキュリティ > 入力監視）".into(),
+                    "入力監視の許可がありません（システム設定 > プライバシーとセキュリティ > 入力監視 で「Macodo」をオン。ターミナルから起動した場合はそのターミナル）".into(),
                 ));
             }
             let tap = EventTap::start("input-keys", key_mask(), key_handler(sh.clone()))

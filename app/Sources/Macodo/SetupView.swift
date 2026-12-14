@@ -1,3 +1,4 @@
+import CoreGraphics
 import SwiftUI
 
 /// 初回起動時の案内（置き場所 → 自動起動 → 入力監視）。設定画面からも開ける。
@@ -7,6 +8,7 @@ struct SetupView: View {
     @AppStorage("setup.completed") private var completed = false
     @State private var agentState = Agent.state
     @State private var message: String?
+    @State private var lastAutoRestart = Date.distantPast
     var showsDoneButton = true
 
     private var keyboardState: String? { store.collectors.first { $0.id == "keyboard" }?.state }
@@ -56,7 +58,7 @@ struct SetupView: View {
             step(3, "キーボードの記録を許可する（入力監視）", done: !inputWanted || keyboardState == "ok") {
                 Text("打鍵数とショートカットの記録に必要です。記録するのはキーごとの回数だけで、文字や順序は記録しません。許可しなくても、他の記録は続きます。")
                 if inputWanted && keyboardState != "ok" {
-                    Text("自動起動を有効にすると、許可を求めるダイアログが出ます。出なかったときや「許可しない」を選んだときは、システム設定で「macodod」をオンにしてから、記録を再起動してください。")
+                    Text("システム設定の「入力監視」で「Macodo」をオンにしてください（記録しているデーモンは Macodo アプリの許可で動きます）。許可したことを検知すると、記録を自動で起動し直します。うまくいかないときは「記録を再起動」を押してください。")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("入力監視の設定を開く") { Agent.openInputMonitoringSettings() }
@@ -90,9 +92,20 @@ struct SetupView: View {
             while !Task.isCancelled {
                 agentState = Agent.state
                 store.refresh()
+                autoRestartIfPermissionGranted()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
+    }
+
+    /// デーモンとアプリは同じ「Macodo」の入力監視の許可を使う。アプリ側で許可が見えたのに
+    /// デーモンがまだ「権限なし」なら、起動し直して許可を読み直させる（多くても 1 分に 1 回）。
+    private func autoRestartIfPermissionGranted() {
+        guard inputWanted, keyboardState == "permission", agentState == .enabled,
+              Date().timeIntervalSince(lastAutoRestart) > 60, CGPreflightListenEventAccess()
+        else { return }
+        lastAutoRestart = Date()
+        if Agent.restartDaemon() { message = "入力監視の許可を確認したので、記録を起動し直しました。" }
     }
 
     @ViewBuilder
