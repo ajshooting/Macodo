@@ -1,0 +1,364 @@
+//! 参照系の CLI（status / stats / config / export / probe）。
+//! DB は読み取り専用で開く（書き手はデーモンだけ）。
+
+use std::io::{BufWriter, Write};
+use std::time::Duration;
+
+use macodo_core::config::Config;
+use macodo_core::counter::CounterTracker;
+use macodo_core::export::{self, Format, Table};
+use macodo_core::paths::Paths;
+use macodo_core::record::Recorder;
+use macodo_core::registry;
+use macodo_core::timeutil::{format_local, local_day_start, next_local_day_start, now_f64, parse_local_date};
+use macodo_core::{db, query};
+
+use crate::collectors::{self, MinuteCtx, TickCtx};
+use crate::daemon::VERSION;
+use crate::sys::{self, clock::Clock};
+
+type R = Result<(), String>;
+
+fn e<E: std::fmt::Display>(err: E) -> String {
+    err.to_string()
+}
+
+// ---------------------------------------------------------------- 表示用の整形
+
+pub fn fmt_bytes(v: f64) -> String {
+    const U: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let mut x = v;
+    let mut i = 0;
+    while x.abs() >= 1000.0 && i < U.len() - 1 {
+        x /= 1000.0;
+        i += 1;
+    }
+    if i == 0 { format!("{x:.0} B") } else { format!("{x:.2} {}", U[i]) }
+}
+
+pub fn fmt_secs(v: f64) -> String {
+    if v < 60.0 {
+        format!("{v:.0} 秒")
+    } else if v < 3600.0 {
+        format!("{:.1} 分", v / 60.0)
+    } else if v < 172_800.0 {
+        format!("{:.2} 時間", v / 3600.0)
+    } else {
+        format!("{:.2} 日", v / 86_400.0)
+    }
+}
+
+pub fn fmt_count(v: f64) -> String {
+    let n = v.round() as i64;
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+pub fn fmt_value(unit: &str, v: f64) -> String {
+    match unit {
+        "bytes" => fmt_bytes(v),
+        "s" => fmt_secs(v),
+        "us" if v < 1e6 => format!("{:.1} ms", v / 1e3),
+        "us" => fmt_secs(v / 1e6),
+        "count" | "pages" => fmt_count(v),
+        "%" => format!("{v:.1} %"),
+        "degC" => format!("{v:.1} °C"),
+        "mAh" => format!("{v:.0} mAh"),
+        _ => format!("{v} {unit}"),
+    }
+}
+
+// ---------------------------------------------------------------- status
+
+pub fn status(paths: &Paths) -> R {
+    println!("Macodo v{VERSION}");
+    println!("データ: {}", paths.dir.display());
+    let cfg = Config::load(&paths.config()).unwrap_or_default();
+    let conn = match db::open_readonly(&paths.db()) {
+        Ok(c) => c,
+        Err(err) => {
+            println!("{err}");
+            return Ok(());
+        }
+    };
+    println!("DB: {}（WAL 込み）", fmt_bytes(paths.db_total_bytes() as f64));
+
+    let now = now_f64() as i64;
+    match query::kv(&conn, "daemon.last_flush").map_err(e)?.and_then(|s| s.parse::<i64>().ok()) {
+        Some(t) => {
+            let pid = query::kv(&conn, "daemon.pid").map_err(e)?.and_then(|s| s.parse::<i32>().ok());
+            let alive = pid.is_some_and(|p| unsafe { libc::kill(p, 0) } == 0);
+            println!(
+                "デーモン: {}（最終書き込み {}、{} 秒前）",
+                if alive { format!("稼働中 pid {}", pid.unwrap_or(0)) } else { "停止中".to_string() },
+                format_local(t),
+                now - t
+            );
+        }
+        None => println!("デーモン: まだ一度も書き込んでいません"),
+    }
+
+    println!("\nコレクター:");
+    for c in query::collectors(&conn).map_err(e)? {
+        let on = cfg.is_enabled(&c.id);
+        let state = if !on { "オフ".to_string() } else { c.state.clone().unwrap_or_else(|| "-".into()) };
+        let span = match (c.covered_since, c.covered_until) {
+            (Some(a), Some(b)) => format!("{} 〜 {}", format_local(a), format_local(b)),
+            _ => String::new(),
+        };
+        println!("  {:<8} {:<10} {:<11} {}", c.id, state, c.title, span);
+        if let Some(d) = c.detail.filter(|_| on) {
+            println!("           └ {d}");
+        }
+        if c.error_count > 0 {
+            println!("           └ エラー {} 回（最後: {}）", c.error_count, c.last_error.unwrap_or_default());
+        }
+    }
+
+    let events = query::recent_events(&conn, 10).map_err(e)?;
+    if !events.is_empty() {
+        println!("\n最近のイベント:");
+        for ev in events {
+            println!(
+                "  {}  {:<14} {}",
+                format_local(ev.ts as i64),
+                ev.kind,
+                ev.detail.unwrap_or_default()
+            );
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- stats
+
+pub fn stats(paths: &Paths, today: bool) -> R {
+    let conn = db::open_readonly(&paths.db()).map_err(e)?;
+    let now = now_f64() as i64;
+    let rows = if today {
+        println!("今日（{} 〜）", format_local(local_day_start(now)));
+        query::counters_between(&conn, local_day_start(now), now + 60).map_err(e)?
+    } else {
+        println!("生涯累計");
+        query::lifetime_counters(&conn).map_err(e)?
+    };
+    let mut last_collector = String::new();
+    for r in &rows {
+        if r.collector != last_collector {
+            let title = registry::collector(&r.collector).map(|c| c.title).unwrap_or("");
+            println!("\n[{}] {}", r.collector, title);
+            last_collector = r.collector.clone();
+        }
+        println!("  {:<26} {:>16}", r.key, fmt_value(&r.unit, r.value));
+    }
+    if today {
+        return Ok(());
+    }
+
+    let gauges = query::latest_gauges(&conn).map_err(e)?;
+    if !gauges.is_empty() {
+        println!("\n最新値");
+        for g in gauges {
+            println!("  {:<26} {:>16}  ({})", g.key, fmt_value(&g.unit, g.value), format_local(g.ts));
+        }
+    }
+    if let Some((boot, secs)) = query::longest_uptime(&conn).map_err(e)? {
+        println!("\n最長無再起動: {}（{} 起動）", fmt_secs(secs as f64), format_local(boot));
+    }
+    for (metric, title) in [("net.if.rx_bytes", "受信量の多いインターフェース"), ("disk.dev.write_bytes", "書き込みの多いディスク")]
+    {
+        let top = query::top_dims(&conn, metric, 5).map_err(e)?;
+        if !top.is_empty() {
+            println!("\n{title}");
+            for (key, label, v) in top {
+                println!("  {:<10} {:>14}  {}", key, fmt_bytes(v), label.unwrap_or_default());
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- config
+
+pub fn config(paths: &Paths, args: &[String]) -> R {
+    let path = paths.config();
+    let mut cfg = Config::load(&path).map_err(e)?;
+    match args.first().map(String::as_str) {
+        None | Some("show") => {
+            println!("設定ファイル: {}{}", path.display(), if path.exists() { "" } else { "（未作成・既定値）" });
+            println!("\nコレクター:");
+            for c in registry::COLLECTORS {
+                let on = cfg.is_enabled(c.id);
+                let lock = if c.toggleable { "" } else { "（常にオン）" };
+                println!("  {:<8} {:<4} {}{}  — {}", c.id, if on { "オン" } else { "オフ" }, c.title, lock, c.description);
+            }
+            println!("\nsample_interval_secs = {}", cfg.sample_interval_secs);
+            println!("flush_every_minutes  = {}", cfg.flush_every_minutes);
+            println!("retention.minute_days = {}", cfg.retention.minute_days);
+            println!("retention.hour_days   = {}", cfg.retention.hour_days);
+            Ok(())
+        }
+        Some("path") => {
+            println!("{}", path.display());
+            Ok(())
+        }
+        Some("set") => {
+            let (Some(key), Some(val)) = (args.get(1), args.get(2)) else {
+                return Err("使い方: macodod config set <collector|key> <on|off|数値>".into());
+            };
+            if let Some(c) = registry::collector(key) {
+                let on = match val.as_str() {
+                    "on" | "true" | "1" => true,
+                    "off" | "false" | "0" => false,
+                    _ => return Err(format!("on / off で指定してください: {val}")),
+                };
+                if !c.toggleable && !on {
+                    return Err(format!("{key} はオフにできません"));
+                }
+                cfg.set_enabled(key, on);
+            } else {
+                let n: u32 = val.parse().map_err(|_| format!("数値で指定してください: {val}"))?;
+                match key.as_str() {
+                    "sample_interval_secs" => cfg.sample_interval_secs = n,
+                    "flush_every_minutes" => cfg.flush_every_minutes = n,
+                    "retention.minute_days" => cfg.retention.minute_days = n,
+                    "retention.hour_days" => cfg.retention.hour_days = n,
+                    _ => return Err(format!("不明なキー: {key}")),
+                }
+            }
+            cfg.sanitized().save_atomic(&path).map_err(e)?;
+            println!("保存しました（稼働中のデーモンは数秒以内に反映します）");
+            Ok(())
+        }
+        Some(other) => Err(format!("不明なサブコマンド: config {other}")),
+    }
+}
+
+// ---------------------------------------------------------------- export
+
+fn take_value(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+pub fn export(paths: &Paths, args: &[String]) -> R {
+    let table_name = take_value(args, "--table").unwrap_or_else(|| "samples".into());
+    let res = take_value(args, "--res").unwrap_or_else(|| "1h".into());
+    let format = match take_value(args, "--format").as_deref().unwrap_or("csv") {
+        "csv" => Format::Csv,
+        "json" => Format::Json,
+        f => return Err(format!("--format は csv か json: {f}")),
+    };
+    let from = match take_value(args, "--from") {
+        Some(s) => Some(parse_local_date(&s).ok_or(format!("日付は YYYY-MM-DD: {s}"))?),
+        None => None,
+    };
+    let to = match take_value(args, "--to") {
+        // --to の日も含める
+        Some(s) => Some(next_local_day_start(parse_local_date(&s).ok_or(format!("日付は YYYY-MM-DD: {s}"))?)),
+        None => None,
+    };
+    let table = Table::parse(&table_name, &res)
+        .ok_or(format!("--table samples|dims|events と --res 1m|1h|1d の組み合わせが不正: {table_name} {res}"))?;
+    let conn = db::open_readonly(&paths.db()).map_err(e)?;
+    let out: Box<dyn Write> = match take_value(args, "--out") {
+        Some(p) => Box::new(std::fs::File::create(&p).map_err(|err| format!("{p}: {err}"))?),
+        None => Box::new(std::io::stdout().lock()),
+    };
+    let mut out = BufWriter::new(out);
+    let n = export::export(&conn, table, from, to, format, &mut out).map_err(e)?;
+    out.flush().map_err(e)?;
+    eprintln!("{n} 行を書き出しました");
+    Ok(())
+}
+
+// ---------------------------------------------------------------- probe
+
+/// 各コレクターを DB に書かずに 3 秒ほど動かし、何が取れるかを表示する（実機確認用）。
+pub fn probe(paths: &Paths, args: &[String]) -> R {
+    let device = sys::device_info();
+    let boot = sys::boot_info();
+    println!("機種: {}  起動: {}  ({})", device.model, format_local(boot.boot_ts), boot.uuid);
+
+    let clock = Clock::new();
+    let mut tracker = CounterTracker::new(boot.uuid.clone());
+    let mut rec = Recorder::new(now_f64() as i64);
+    let mut cs: Vec<_> = collectors::all(paths)
+        .into_iter()
+        .filter(|c| args.is_empty() || args.iter().any(|a| a == c.id()))
+        .collect();
+    cs.retain_mut(|c| match c.start() {
+        Ok(()) => true,
+        Err(err) => {
+            println!("  {:<8} 開始できません: {err:?}", c.id());
+            false
+        }
+    });
+
+    let mut last_awake = clock.awake();
+    for round in 0..3 {
+        if round > 0 {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        let now = now_f64();
+        let awake = clock.awake();
+        let ctx = TickCtx { now, dt_awake: awake - last_awake, sleep: None };
+        last_awake = awake;
+        for c in cs.iter_mut() {
+            if let Err(err) = c.tick(&ctx, &mut rec) {
+                println!("  {:<8} tick: {err:?}", c.id());
+            }
+        }
+        let mut mctx = MinuteCtx { now, counters: &mut tracker };
+        for c in cs.iter_mut() {
+            if let Err(err) = c.minute(&mut mctx, &mut rec) {
+                println!("  {:<8} minute: {err:?}", c.id());
+            }
+        }
+    }
+
+    let unit = |k: &str| registry::metric(k).map(|m| m.unit).unwrap_or("");
+    println!("\nカウンタ（約 3 秒ぶん）");
+    for (k, v) in &rec.minute.counters {
+        println!("  {:<26} {:>16}", k, fmt_value(unit(k), *v));
+    }
+    println!("\nゲージ");
+    for (k, g) in &rec.minute.gauges {
+        println!("  {:<26} {:>16}", k, fmt_value(unit(k), g.mean()));
+    }
+    if !rec.dims.values.is_empty() {
+        println!("\nディメンション別");
+        for ((k, d), v) in &rec.dims.values {
+            let kind = registry::metric(k).and_then(|m| m.dim).unwrap_or("");
+            let label = rec.dims.labels.get(&(kind, d.clone())).cloned().unwrap_or_default();
+            println!("  {:<22} {:<10} {:>14}  {}", k, d, fmt_value(unit(k), *v), label);
+        }
+    }
+    if !rec.events.is_empty() {
+        println!("\nイベント");
+        for ev in &rec.events {
+            println!("  {} {} {}", format_local(ev.ts as i64), ev.kind, ev.detail.clone().unwrap_or_default());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatting() {
+        assert_eq!(fmt_bytes(999.0), "999 B");
+        assert_eq!(fmt_bytes(1_234_567.0), "1.23 MB");
+        assert_eq!(fmt_count(1234567.0), "1,234,567");
+        assert_eq!(fmt_count(12.0), "12");
+        assert_eq!(fmt_secs(90.0), "1.5 分");
+    }
+}
