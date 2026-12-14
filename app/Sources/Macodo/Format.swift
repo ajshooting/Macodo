@@ -46,6 +46,7 @@ enum Fmt {
         case "W": return String(format: "%.1f W", v)
         case "m": return distance(v)
         case "rpm": return String(format: "%.0f rpm", v)
+        case "deg": return String(format: "%.0f°", v)
         case "rev": return count(v) + " 回転"
         case "%": return String(format: "%.1f %%", v)
         case "degC": return String(format: "%.1f ℃", v)

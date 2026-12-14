@@ -36,6 +36,10 @@ struct MacodoApp: App {
         if CommandLine.arguments.contains("--selftest") {
             MainActor.assumeIsolated { SelfTest.run() }
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
+            let dir = CommandLine.arguments[i + 1]
+            MainActor.assumeIsolated { Snapshot.run(dir: dir) }
+        }
         Agent.handleCommandLine()
     }
 

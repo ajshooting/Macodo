@@ -10,6 +10,7 @@ struct EventsView: View {
         "collector_off": "機能オフ", "keyboard_layout": "キーボード配列", "display_connect": "ディスプレイ接続",
         "display_disconnect": "ディスプレイ切断", "mic_on": "マイク使用開始", "mic_off": "マイク使用終了",
         "camera_on": "カメラ使用開始", "camera_off": "カメラ使用終了", "ssd_warning": "SSD の警告",
+        "usb_connect": "USB 接続", "usb_disconnect": "USB 切断",
     ]
 
     var body: some View {

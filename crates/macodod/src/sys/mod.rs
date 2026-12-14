@@ -10,6 +10,7 @@ pub mod cmio;
 pub mod coreaudio;
 pub mod clock;
 pub mod iokit;
+pub mod lidangle;
 pub mod lock;
 pub mod ioreport;
 pub mod notify;

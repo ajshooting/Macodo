@@ -34,6 +34,10 @@ enum Labels {
         "clipboard.changes": "クリップボード更新", "apps.switches": "アプリ切り替え",
         "display.external_s": "外部ディスプレイ接続時間", "display.connect_count": "外部ディスプレイ接続回数",
         "audio.playing_s": "音声出力時間", "mic.active_s": "マイク使用時間", "camera.active_s": "カメラ使用時間",
+        "temp.max_c": "最高温度", "temp.cpu_c": "CPU 温度", "temp.gpu_c": "GPU 温度", "temp.battery_c": "バッテリー温度",
+        "temp.ssd_c": "SSD 温度", "temp.palm_c": "パームレスト温度", "temp.display_c": "ディスプレイ温度", "temp.power_c": "電源回路温度",
+        "lid.angle_deg": "フタの角度", "spaces.switches": "デスクトップの切り替え", "apps.launches": "アプリの起動",
+        "usb.connect_count": "USB の接続", "input.double_clicks": "ダブルクリック", "input.triple_clicks": "トリプルクリック",
         "macodo.cpu_us": "Macodo の CPU 時間", "macodo.wakeups": "Macodo のウェイクアップ",
         "macodo.disk_write_bytes": "Macodo の書き込み", "macodo.footprint_bytes": "Macodo のメモリ", "macodo.db_bytes": "DB サイズ",
     ]

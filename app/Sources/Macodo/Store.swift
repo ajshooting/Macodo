@@ -31,6 +31,17 @@ struct DimRow: Identifiable {
     let value: Double
 }
 
+struct SensorRow: Identifiable {
+    var id: String { key }
+    let key: String
+    let group: String
+    let last: Double
+    let lastAt: Date
+    let max: Double
+    let maxAt: Date
+    let min: Double
+}
+
 struct EventRow: Identifiable {
     let id = UUID()
     let date: Date
@@ -62,6 +73,7 @@ final class DataStore {
     var latest: [String: Double] = [:]
     var collectors: [CollectorRow] = []
     var events: [EventRow] = []
+    var sensors: [SensorRow] = []
     var lastFlush: Date?
     var daemonPid: Int32?
     var daemonAlive = false
@@ -142,6 +154,12 @@ final class DataStore {
             longestUptime = try db.query("SELECT MAX(last_seen - boot_ts) FROM boot_session").first?.first?.double
             if let l = try db.query("SELECT detail FROM event WHERE kind = 'keyboard_layout' ORDER BY ts DESC LIMIT 1").first?.first?.string {
                 keyboardLayout = l
+            }
+            // sensor 表は v2 から（古い DB では無い）
+            sensors = ((try? db.query("SELECT key, grp, last, last_ts, max, max_ts, min FROM sensor WHERE kind = 'temp' ORDER BY key")) ?? []).map { r in
+                SensorRow(key: r[0].string ?? "", group: r[1].string ?? "other", last: r[2].double ?? 0,
+                          lastAt: Date(timeIntervalSince1970: r[3].double ?? 0), max: r[4].double ?? 0,
+                          maxAt: Date(timeIntervalSince1970: r[5].double ?? 0), min: r[6].double ?? 0)
             }
             events = try db.query("SELECT ts, kind, detail FROM event ORDER BY ts DESC LIMIT 50").map { r in
                 EventRow(date: Date(timeIntervalSince1970: r[0].double ?? 0), kind: r[1].string ?? "", detail: r[2].string)
@@ -277,6 +295,37 @@ final class DataStore {
             let v = info.isGauge ? (a.w > 0 ? a.sum / a.w : 0) : a.sum
             return Point(date: Date(timeIntervalSince1970: b), value: v, lo: info.isGauge ? a.lo : nil, hi: info.isGauge ? a.hi : nil)
         }
+    }
+
+    // MARK: - 生活リズム（曜日×時刻）
+
+    /// 曜日（月=0〜日=6）× 時刻（0〜23）ごとの、1 日あたりの平均。`days` が nil なら全期間。
+    func weekHourGrid(_ key: String, days: Int?) -> (grid: [[Double]], from: Date?) {
+        var grid = Array(repeating: Array(repeating: 0.0, count: 24), count: 7)
+        guard let db = try? open() else { return (grid, nil) }
+        let now = Date().timeIntervalSince1970
+        let from = days.map { now - Double($0) * 86_400 } ?? 0
+        let h = doneUntil(db, "1h")
+        let raws = fetch(db, "sample_1h", key, from: from, to: h) + fetch(db, "sample_1m", key, from: max(from, h), to: now + 60)
+        guard let first = raws.first?.ts else { return (grid, nil) }
+        let cal = Calendar.current
+        for r in raws {
+            let c = cal.dateComponents([.weekday, .hour], from: Date(timeIntervalSince1970: r.ts))
+            guard let wd = c.weekday, let hr = c.hour else { continue }
+            grid[(wd + 5) % 7][hr] += r.value
+        }
+        // 期間中にその曜日が何回あったかで割る（データのある最初の日から今日まで）
+        var counts = Array(repeating: 0.0, count: 7)
+        var d = cal.startOfDay(for: Date(timeIntervalSince1970: first))
+        let end = Date()
+        while d <= end {
+            counts[(cal.component(.weekday, from: d) + 5) % 7] += 1
+            d = cal.date(byAdding: .day, value: 1, to: d) ?? end.addingTimeInterval(1)
+        }
+        for w in 0..<7 where counts[w] > 0 {
+            for hr in 0..<24 { grid[w][hr] /= counts[w] }
+        }
+        return (grid, Date(timeIntervalSince1970: first))
     }
 
     // MARK: - 設定

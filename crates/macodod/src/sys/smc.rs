@@ -97,6 +97,8 @@ pub fn decode(data_type: &str, bytes: &[u8]) -> Option<f64> {
         "ui8 " | "si8 " | "flag" => bytes.first().map(|&v| v as f64),
         "ui16" => be16().map(|v| v as f64),
         "ui32" => Some(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as f64),
+        // Apple Silicon の 64bit 固定小数（下位 16bit が小数部、リトルエンディアン）
+        "ioft" => Some(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?) as f64 / 65536.0),
         _ => None,
     }
 }
@@ -138,6 +140,13 @@ impl Smc {
         if kr != 0 || out.result != 0 { None } else { Some(out) }
     }
 
+    /// (データ型, サイズ)
+    pub fn key_type(&self, key: &str) -> Option<(String, u32)> {
+        let input = KeyData { key: fourcc(key), data8: CMD_READ_KEYINFO, ..Default::default() };
+        let info = self.call(&input)?.key_info;
+        Some((fourcc_str(info.data_type), info.data_size))
+    }
+
     /// (データ型, 生バイト列)
     pub fn read_raw(&self, key: &str) -> Option<(String, Vec<u8>)> {
         let mut input = KeyData { key: fourcc(key), data8: CMD_READ_KEYINFO, ..Default::default() };
@@ -159,6 +168,14 @@ impl Smc {
     pub fn key_at(&self, i: u32) -> Option<String> {
         let input = KeyData { data8: CMD_READ_INDEX, data32: i, ..Default::default() };
         Some(fourcc_str(self.call(&input)?.key))
+    }
+
+    /// 型とサイズがわかっているキーを 1 回の呼び出しで読む（温度センサーをまとめて読むとき用）。
+    pub fn read_known(&self, key: u32, data_type: &str, size: u32) -> Option<f64> {
+        let mut input = KeyData { key, data8: CMD_READ_BYTES, ..Default::default() };
+        input.key_info.data_size = size;
+        let out = self.call(&input)?;
+        decode(data_type, &out.bytes[..(size as usize).min(32)]).filter(|v| v.is_finite())
     }
 
     pub fn read_f64(&self, key: &str) -> Option<f64> {
@@ -196,6 +213,7 @@ mod tests {
         assert_eq!(decode("fpe2", &[0x1f, 0x40]), Some(2000.0)); // 0x1f40 = 8000 / 4
         assert_eq!(decode("ui8 ", &[2]), Some(2.0));
         assert_eq!(decode("sp78", &[0x28, 0x80]), Some(40.5));
+        assert_eq!(decode("ioft", &[0, 0, 0x1d, 0, 0, 0, 0, 0]), Some(29.0));
         assert_eq!(decode("????", &[0]), None);
     }
 }

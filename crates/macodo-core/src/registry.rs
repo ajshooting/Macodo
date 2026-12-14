@@ -70,6 +70,13 @@ pub const COLLECTORS: &[CollectorDef] = &[
         toggleable: true,
     },
     CollectorDef {
+        id: "temps",
+        title: "温度センサー",
+        description: "SMC の温度センサー（約 170 個）を 15 秒ごとに読み、部品ごとの最高温度と、センサーごとの最高・最低を記録",
+        permission: None,
+        toggleable: true,
+    },
+    CollectorDef {
         id: "power",
         title: "消費電力",
         description: "マシン全体の消費電力（W）と電力量（J）、ACアダプタからの入力電力量（SMC の PSTR / PDTR）",
@@ -101,6 +108,13 @@ pub const COLLECTORS: &[CollectorDef] = &[
         id: "lid",
         title: "フタの開閉",
         description: "開閉回数、フタを閉じたまま稼働した時間",
+        permission: None,
+        toggleable: true,
+    },
+    CollectorDef {
+        id: "lid_angle",
+        title: "フタの角度",
+        description: "ヒンジの角度センサーで、フタを何度に開いて使っているか（5 秒ごと）",
         permission: None,
         toggleable: true,
     },
@@ -175,9 +189,23 @@ pub const COLLECTORS: &[CollectorDef] = &[
         toggleable: true,
     },
     CollectorDef {
+        id: "spaces",
+        title: "デスクトップ（Spaces）",
+        description: "デスクトップ（操作スペース）を切り替えた回数",
+        permission: None,
+        toggleable: true,
+    },
+    CollectorDef {
         id: "displays",
         title: "外部ディスプレイ",
         description: "外部ディスプレイ別の接続時間と接続回数",
+        permission: None,
+        toggleable: true,
+    },
+    CollectorDef {
+        id: "usb",
+        title: "USB 機器",
+        description: "USB 機器の抜き差しの回数と、機器ごとの接続時間（ハブは除く）",
         permission: None,
         toggleable: true,
     },
@@ -242,6 +270,15 @@ pub const METRICS: &[MetricDef] = &[
     counter("thermal.heavy_s", "thermal", "s"),
     counter("thermal.trapping_s", "thermal", "s"),
     counter("thermal.sleeping_s", "thermal", "s"),
+    // --- temps（センサーごとの値は sensor 表。ここは部品ごとの最高温度）
+    gauge("temp.max_c", "temps", "degC"),
+    gauge("temp.cpu_c", "temps", "degC"),
+    gauge("temp.gpu_c", "temps", "degC"),
+    gauge("temp.battery_c", "temps", "degC"),
+    gauge("temp.ssd_c", "temps", "degC"),
+    gauge("temp.palm_c", "temps", "degC"),
+    gauge("temp.display_c", "temps", "degC"),
+    gauge("temp.power_c", "temps", "degC"),
     // --- power: SMC の瞬間値 W を起きていた区間で台形積分した J
     counter("energy.system_j", "power", "J"),
     counter("energy.adapter_j", "power", "J"),
@@ -270,6 +307,9 @@ pub const METRICS: &[MetricDef] = &[
     counter("lid.open_count", "lid", "count"),
     counter("lid.close_count", "lid", "count"),
     counter("lid.closed_awake_s", "lid", "s"),
+    // --- lid_angle
+    gauge("lid.angle_deg", "lid_angle", "deg"),
+    dim_counter("lid.angle_s", "lid_angle", "s", "lid_angle"),
     // --- network: 合計は物理インターフェース(en*)のみ。lo0 は除外、utun 等はディメンションにだけ残す
     counter("net.rx_bytes", "network", "bytes"),
     counter("net.tx_bytes", "network", "bytes"),
@@ -326,11 +366,21 @@ pub const METRICS: &[MetricDef] = &[
     counter("input.clicks_left", "mouse", "count"),
     counter("input.clicks_right", "mouse", "count"),
     counter("input.clicks_other", "mouse", "count"),
+    counter("input.double_clicks", "mouse", "count"),
+    counter("input.triple_clicks", "mouse", "count"),
     // --- clipboard
     counter("clipboard.changes", "clipboard", "count"),
     // --- apps
     counter("apps.switches", "apps", "count"),
+    counter("apps.launches", "apps", "count"),
     dim_counter("apps.app.active_s", "apps", "s", "app"),
+    dim_counter("apps.app.launches", "apps", "count", "app"),
+    // --- spaces
+    counter("spaces.switches", "spaces", "count"),
+    // --- usb
+    counter("usb.connect_count", "usb", "count"),
+    dim_counter("usb.dev.connects", "usb", "count", "usb"),
+    dim_counter("usb.dev.connected_s", "usb", "s", "usb"),
     // --- displays
     counter("display.external_s", "displays", "s"),
     counter("display.connect_count", "displays", "count"),

@@ -19,16 +19,20 @@ pub mod displays;
 pub mod fans;
 pub mod input;
 pub mod lid;
+pub mod lid_angle;
 pub mod media;
 pub mod memory;
 pub mod network;
 pub mod power;
 pub mod selfstats;
 pub mod soc_energy;
+pub mod spaces;
 pub mod ssd_health;
 pub mod storage;
 pub mod system;
+pub mod temps;
 pub mod thermal;
+pub mod usb;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CollectError {
@@ -120,11 +124,13 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
     vec![
         Box::new(system::System::default()),
         Box::new(thermal::Thermal::default()),
+        Box::new(temps::Temps::default()),
         Box::new(power::Power::default()),
         Box::new(soc_energy::SocEnergy::default()),
         Box::new(fans::Fans::default()),
         Box::new(battery::Battery::default()),
         Box::new(lid::Lid::default()),
+        Box::new(lid_angle::LidAngle::default()),
         Box::new(network::Network),
         Box::new(memory::Memory),
         Box::new(disk::Disk),
@@ -135,7 +141,9 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
         Box::new(input::Mouse::new(hub.clone())),
         Box::new(clipboard::Clipboard),
         Box::new(apps::Apps::new(hub)),
+        Box::new(spaces::Spaces),
         Box::new(displays::Displays::default()),
+        Box::new(usb::Usb::default()),
         Box::new(media::Audio::default()),
         Box::new(media::Mic::default()),
         Box::new(media::Camera::default()),

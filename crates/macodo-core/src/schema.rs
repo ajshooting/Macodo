@@ -9,7 +9,7 @@
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
-pub const MIGRATIONS: &[&str] = &[V1];
+pub const MIGRATIONS: &[&str] = &[V1, V2];
 
 const V1: &str = r#"
 CREATE TABLE device (
@@ -203,4 +203,21 @@ CREATE VIEW v_lifetime_dim AS
         SELECT metric_id, dim_id, value FROM dim_1h, b WHERE dim_1h.ts >= b.until
     ) x JOIN metric m ON m.id = x.metric_id JOIN dim d ON d.id = x.dim_id
     GROUP BY x.metric_id, x.dim_id;
+"#;
+
+/// v2: センサーごとの最新値と生涯の最高・最低（温度センサーなど、数が多く時系列にはしないもの）。
+const V2: &str = r#"
+CREATE TABLE sensor (
+    device_id   INTEGER NOT NULL,
+    kind        TEXT NOT NULL,     -- 'temp'
+    key         TEXT NOT NULL,     -- SMC のキー（例: Tp0Q）
+    grp         TEXT NOT NULL,     -- 部品の推定（cpu_p / gpu / battery / display ...）
+    last        REAL NOT NULL,
+    last_ts     INTEGER NOT NULL,
+    max         REAL NOT NULL,
+    max_ts      INTEGER NOT NULL,
+    min         REAL NOT NULL,
+    min_ts      INTEGER NOT NULL,
+    PRIMARY KEY (device_id, kind, key)
+) WITHOUT ROWID;
 "#;

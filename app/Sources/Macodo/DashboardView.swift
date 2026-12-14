@@ -4,8 +4,11 @@ import SwiftUI
 enum Page: String, CaseIterable, Identifiable {
     case odometer = "オドメーター"
     case charts = "時系列"
+    case rhythm = "生活リズム"
     case keyboard = "キーボード"
     case devices = "アプリ・デバイス"
+    case lid = "フタの角度"
+    case temps = "温度マップ"
     case health = "バッテリー・SSD"
     case events = "イベント"
     case settings = "設定"
@@ -16,6 +19,9 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .odometer: return "gauge.with.dots.needle.67percent"
         case .charts: return "chart.xyaxis.line"
+        case .rhythm: return "calendar.day.timeline.left"
+        case .lid: return "laptopcomputer"
+        case .temps: return "thermometer.variable.and.figure"
         case .keyboard: return "keyboard"
         case .devices: return "macwindow.on.rectangle"
         case .health: return "battery.75percent"
@@ -74,6 +80,9 @@ struct DashboardView: View {
                         switch page ?? .odometer {
                         case .odometer: OdometerView()
                         case .charts: ChartsView()
+                        case .rhythm: RhythmView()
+                        case .lid: LidAngleView()
+                        case .temps: TempMapView()
                         case .keyboard: KeyboardView()
                         case .devices: DevicesView()
                         case .health: HealthView()

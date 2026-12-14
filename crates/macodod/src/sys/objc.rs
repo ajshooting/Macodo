@@ -26,6 +26,8 @@ unsafe extern "C" {
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     static NSWorkspaceDidActivateApplicationNotification: Id;
+    static NSWorkspaceDidLaunchApplicationNotification: Id;
+    static NSWorkspaceActiveSpaceDidChangeNotification: Id;
     static NSWorkspaceApplicationKey: Id;
 }
 
@@ -126,10 +128,16 @@ pub fn frontmost_app() -> Option<AppInfo> {
     }
 }
 
-/// 通知で届いた切り替え（時刻, アプリ）。サンプリング側が取り出す。
+/// 通知で届いた前面アプリの切り替え・アプリの起動（時刻, アプリ）。サンプリング側が取り出す。
 pub static APP_SWITCHES: Mutex<Vec<(f64, AppInfo)>> = Mutex::new(Vec::new());
-static OBSERVING: AtomicBool = AtomicBool::new(false);
-static REGISTERED: AtomicBool = AtomicBool::new(false);
+pub static APP_LAUNCHES: Mutex<Vec<(f64, AppInfo)>> = Mutex::new(Vec::new());
+/// デスクトップ（Spaces）を切り替えた回数
+pub static SPACE_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+static OBSERVING_APPS: AtomicBool = AtomicBool::new(false);
+static OBSERVING_SPACES: AtomicBool = AtomicBool::new(false);
+static REGISTERED_APPS: AtomicBool = AtomicBool::new(false);
+static REGISTERED_SPACES: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
 struct BlockDescriptor {
@@ -151,10 +159,7 @@ unsafe impl Sync for GlobalBlock {}
 static DESCRIPTOR: BlockDescriptor = BlockDescriptor { reserved: 0, size: std::mem::size_of::<GlobalBlock>() };
 const BLOCK_IS_GLOBAL: i32 = 1 << 28;
 
-extern "C" fn on_activate(_block: *mut GlobalBlock, notification: Id) {
-    if !OBSERVING.load(Ordering::Relaxed) {
-        return;
-    }
+fn push_app(list: &Mutex<Vec<(f64, AppInfo)>>, notification: Id) {
     let _ = std::panic::catch_unwind(|| {
         let _pool = Pool::new();
         let info = unsafe {
@@ -163,7 +168,7 @@ extern "C" fn on_activate(_block: *mut GlobalBlock, notification: Id) {
         };
         if let Some(info) = info {
             let now = macodo_core::timeutil::now_f64();
-            if let Ok(mut v) = APP_SWITCHES.lock()
+            if let Ok(mut v) = list.lock()
                 && v.len() < 10_000 {
                     v.push((now, info));
                 }
@@ -171,18 +176,32 @@ extern "C" fn on_activate(_block: *mut GlobalBlock, notification: Id) {
     });
 }
 
-/// 前面アプリの切り替え通知を購読する（一度だけ登録し、以後はフラグで止める）。
-pub fn observe_app_activation(on: bool) -> bool {
-    OBSERVING.store(on, Ordering::Relaxed);
-    if !on || REGISTERED.swap(true, Ordering::SeqCst) {
-        return true;
+extern "C" fn on_activate(_block: *mut GlobalBlock, notification: Id) {
+    if OBSERVING_APPS.load(Ordering::Relaxed) {
+        push_app(&APP_SWITCHES, notification);
     }
+}
+
+extern "C" fn on_launch(_block: *mut GlobalBlock, notification: Id) {
+    if OBSERVING_APPS.load(Ordering::Relaxed) {
+        push_app(&APP_LAUNCHES, notification);
+    }
+}
+
+extern "C" fn on_space(_block: *mut GlobalBlock, _notification: Id) {
+    if OBSERVING_SPACES.load(Ordering::Relaxed) {
+        SPACE_CHANGES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// NSWorkspace の通知センターに、グローバルブロックで購読を登録する（解除はしない。フラグで止める）。
+fn register(name: Id, invoke: extern "C" fn(*mut GlobalBlock, Id)) -> bool {
     // 'static なブロック。Block_copy されてもグローバルブロックはそのまま使われる。
     let block: &'static mut GlobalBlock = Box::leak(Box::new(GlobalBlock {
         isa: unsafe { &_NSConcreteGlobalBlock as *const c_void },
         flags: BLOCK_IS_GLOBAL,
         reserved: 0,
-        invoke: on_activate,
+        invoke,
         descriptor: &DESCRIPTOR,
     }));
     let _pool = Pool::new();
@@ -190,7 +209,6 @@ pub fn observe_app_activation(on: bool) -> bool {
         let ws = send0(class("NSWorkspace"), "sharedWorkspace");
         let center = send0(ws, "notificationCenter");
         if center.is_null() {
-            REGISTERED.store(false, Ordering::SeqCst);
             return false;
         }
         let f: extern "C" fn(Id, Sel, Id, Id, Id, *mut GlobalBlock) -> Id =
@@ -198,7 +216,7 @@ pub fn observe_app_activation(on: bool) -> bool {
         let token = f(
             center,
             sel("addObserverForName:object:queue:usingBlock:"),
-            NSWorkspaceDidActivateApplicationNotification,
+            name,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             block,
@@ -209,4 +227,33 @@ pub fn observe_app_activation(on: bool) -> bool {
         }
         !token.is_null()
     }
+}
+
+/// 前面アプリの切り替えとアプリの起動を購読する。
+pub fn observe_apps(on: bool) -> bool {
+    OBSERVING_APPS.store(on, Ordering::Relaxed);
+    if !on || REGISTERED_APPS.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let ok = unsafe {
+        register(NSWorkspaceDidActivateApplicationNotification, on_activate)
+            && register(NSWorkspaceDidLaunchApplicationNotification, on_launch)
+    };
+    if !ok {
+        REGISTERED_APPS.store(false, Ordering::SeqCst);
+    }
+    ok
+}
+
+/// デスクトップ（Spaces）の切り替えを購読する。
+pub fn observe_spaces(on: bool) -> bool {
+    OBSERVING_SPACES.store(on, Ordering::Relaxed);
+    if !on || REGISTERED_SPACES.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let ok = unsafe { register(NSWorkspaceActiveSpaceDidChangeNotification, on_space) };
+    if !ok {
+        REGISTERED_SPACES.store(false, Ordering::SeqCst);
+    }
+    ok
 }

@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 
 /// `Macodo --selftest`: DB を読んで要約を標準出力に出し、終了コードで結果を返す。
 enum SelfTest {
@@ -24,6 +26,45 @@ enum SelfTest {
         print("  dims apps: \(s.dims("apps.app.active_s").count)  keys: \(s.dims("input.key.presses").count)  layout: \(s.keyboardLayout)")
         print("  config: sample=\(s.configInt(["sample_interval_secs"], default: 5))s flush=\(s.configInt(["flush_every_minutes"], default: 1))min")
         print("OK")
+        exit(0)
+    }
+}
+
+/// `Macodo --snapshot <フォルダ>`: 主な画面と 3D の温度マップを PNG に書き出す（画面を見られないエージェントの確認用）。
+enum Snapshot {
+    @MainActor
+    static func run(dir: String) -> Never {
+        let s = DataStore()
+        s.refresh()
+        let out = URL(fileURLWithPath: dir)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        func save(_ img: NSImage?, _ name: String) {
+            guard let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else {
+                print("failed: \(name)")
+                return
+            }
+            try? png.write(to: out.appendingPathComponent("\(name).png"))
+            print("wrote \(name).png")
+        }
+        func render(_ v: some View, _ name: String) {
+            let r = ImageRenderer(content: v.environment(s).padding(20).frame(width: 1100).background(Color.white))
+            r.scale = 1
+            save(r.nsImage, name)
+        }
+        render(OdometerView(), "odometer")
+        render(RhythmView(), "rhythm")
+        render(LidAngleView(), "lid")
+        render(DevicesView(), "devices")
+        if !s.sensors.isEmpty {
+            let scene = TempScene(sensors: s.sensors, lidAngle: s.latest["lid.angle_deg"] ?? 110)
+            scene.update(values: Dictionary(uniqueKeysWithValues: s.sensors.map { ($0.key, $0.last) }), selected: nil)
+            save(scene.snapshot(size: CGSize(width: 1200, height: 800)), "tempmap")
+            render(GroupList(sensors: s.sensors, mode: .now).frame(width: 260), "tempgroups")
+        } else {
+            print("no sensors yet")
+        }
         exit(0)
     }
 }

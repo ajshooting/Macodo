@@ -89,6 +89,7 @@ pub fn fmt_value(unit: &str, v: f64) -> String {
         "J" => fmt_energy(v),
         "W" => format!("{v:.1} W"),
         "rpm" => format!("{v:.0} rpm"),
+        "deg" => format!("{v:.0}°"),
         "h" => format!("{} 時間", fmt_count(v)),
         "rev" => format!("{} 回転", fmt_count(v)),
         "m" => fmt_distance(v),
@@ -420,6 +421,19 @@ pub fn debug(args: &[String]) -> R {
                 println!("{:<22} {:<26} {:<28} {:<4} {:>18} {:>10.3} W", y.group, y.subgroup, y.name, y.unit, y.value, w);
             }
             println!("({n} channels)");
+            Ok(())
+        }
+        Some("lid-angle") => {
+            let s = crate::sys::lidangle::LidAngleSensor::open()?;
+            for _ in 0..5 {
+                let raw = s.raw();
+                println!(
+                    "raw={}  angle={}",
+                    raw.as_deref().map(crate::sys::smc::hex).unwrap_or_else(|| "(読めない)".into()),
+                    raw.as_deref().and_then(crate::sys::lidangle::decode).map(|a| format!("{a}°")).unwrap_or_default()
+                );
+                std::thread::sleep(Duration::from_millis(700));
+            }
             Ok(())
         }
         Some("smart") => {

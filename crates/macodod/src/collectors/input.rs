@@ -63,6 +63,8 @@ pub struct Shared {
     pub cut: AtomicU64,
     pub paste: AtomicU64,
     pub clicks: [AtomicU64; 3],
+    /// [ダブル, トリプル]
+    pub multi_clicks: [AtomicU64; 2],
     pub cursor_um: AtomicU64,
     pub scroll_um: AtomicU64,
     pub scroll_momentum_um: AtomicU64,
@@ -91,6 +93,7 @@ impl Shared {
             cut: AtomicU64::new(0),
             paste: AtomicU64::new(0),
             clicks: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+            multi_clicks: [AtomicU64::new(0), AtomicU64::new(0)],
             cursor_um: AtomicU64::new(0),
             scroll_um: AtomicU64::new(0),
             scroll_momentum_um: AtomicU64::new(0),
@@ -337,6 +340,12 @@ fn mouse_handler(sh: Arc<Shared>) -> cgevent::Handler {
             }
             cgevent::EV_LEFT_DOWN => {
                 sh.clicks[0].fetch_add(1, Relaxed);
+                // kCGMouseEventClickState: 1 = シングル、2 = ダブル、3 = トリプル
+                match cgevent::integer_field(ev, cgevent::FIELD_MOUSE_CLICK_STATE) {
+                    2 => sh.multi_clicks[0].fetch_add(1, Relaxed),
+                    3 => sh.multi_clicks[1].fetch_add(1, Relaxed),
+                    _ => 0,
+                };
             }
             cgevent::EV_RIGHT_DOWN => {
                 sh.clicks[1].fetch_add(1, Relaxed);
@@ -514,7 +523,7 @@ impl Collector for Mouse {
         for a in [&sh.cursor_um, &sh.scroll_um, &sh.scroll_momentum_um] {
             a.store(0, Relaxed);
         }
-        for c in &sh.clicks {
+        for c in sh.clicks.iter().chain(sh.multi_clicks.iter()) {
             c.store(0, Relaxed);
         }
         self.hub.set(Feature::Mouse, true)
@@ -529,6 +538,8 @@ impl Collector for Mouse {
         rec.add("input.clicks_left", take(&sh.clicks[0]));
         rec.add("input.clicks_right", take(&sh.clicks[1]));
         rec.add("input.clicks_other", take(&sh.clicks[2]));
+        rec.add("input.double_clicks", take(&sh.multi_clicks[0]));
+        rec.add("input.triple_clicks", take(&sh.multi_clicks[1]));
         Ok(())
     }
 

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::counter::Baseline;
-use crate::record::{Backfill, DimBucket, Event, MinuteBucket};
+use crate::record::{Backfill, DimBucket, Event, MinuteBucket, SensorAgg};
 use crate::registry::{self, Kind};
 use crate::{Error, Result, db, rollup};
 
@@ -40,6 +40,7 @@ pub struct FlushBatch<'a> {
     pub backfill: &'a [Backfill],
     pub dims: &'a [DimBucket],
     pub events: &'a [Event],
+    pub sensors: &'a [((&'static str, String), SensorAgg)],
     pub baselines: &'a [(String, Baseline)],
     pub baselines_removed: &'a [String],
     pub statuses: &'a [CollectorStatus],
@@ -50,6 +51,7 @@ pub struct FlushBatch<'a> {
 impl FlushBatch<'_> {
     /// このバッチで書く時系列データのうち最も古い ts（ロールアップの再計算範囲に使う）。
     pub fn earliest_ts(&self) -> Option<i64> {
+        // センサー表は時系列ではないのでロールアップに関係しない
         let a = self.minutes.iter().map(|m| m.ts);
         let b = self.backfill.iter().map(|b| b.ts);
         let c = self.dims.iter().filter(|d| !d.is_empty()).map(|d| d.hour_ts);
@@ -227,6 +229,20 @@ impl Store {
                 tx.prepare_cached("INSERT INTO event (ts, device_id, kind, detail) VALUES (?1, ?2, ?3, ?4)")?;
             for e in b.events {
                 ins_event.execute(params![e.ts, dev, e.kind, e.detail])?;
+            }
+
+            let mut up_sensor = tx.prepare_cached(
+                "INSERT INTO sensor (device_id, kind, key, grp, last, last_ts, max, max_ts, min, min_ts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?8, ?6)
+                 ON CONFLICT (device_id, kind, key) DO UPDATE SET
+                    grp = excluded.grp, last = excluded.last, last_ts = excluded.last_ts,
+                    max_ts = CASE WHEN excluded.max > max THEN excluded.max_ts ELSE max_ts END,
+                    max = MAX(max, excluded.max),
+                    min_ts = CASE WHEN excluded.min < min THEN excluded.min_ts ELSE min_ts END,
+                    min = MIN(min, excluded.min)",
+            )?;
+            for ((kind, key), s) in b.sensors {
+                up_sensor.execute(params![dev, kind, key, s.group, s.last, s.ts, s.max, s.min])?;
             }
 
             let mut up_base = tx.prepare_cached(
@@ -447,6 +463,26 @@ mod tests {
             })
             .unwrap();
         assert_eq!((v, label.as_str()), (30.0, "Wi-Fi"));
+    }
+
+    #[test]
+    fn sensors_keep_lifetime_extremes() {
+        let mut s = test_store();
+        let mut r = Recorder::new(0);
+        r.sensor("temp", "Tp0Q", "cpu_p", 70.0, 10);
+        r.sensor("temp", "Tp0Q", "cpu_p", 90.0, 20);
+        let a: Vec<_> = std::mem::take(&mut r.sensors).into_iter().collect();
+        s.flush(&FlushBatch { now: 20, sensors: &a, ..Default::default() }).unwrap();
+        r.sensor("temp", "Tp0Q", "cpu_p", 60.0, 80);
+        let b: Vec<_> = std::mem::take(&mut r.sensors).into_iter().collect();
+        s.flush(&FlushBatch { now: 80, sensors: &b, ..Default::default() }).unwrap();
+        let row: (f64, f64, i64, f64, i64) = s
+            .conn()
+            .query_row("SELECT last, max, max_ts, min, min_ts FROM sensor WHERE key = 'Tp0Q'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap();
+        assert_eq!(row, (60.0, 90.0, 20, 60.0, 80));
     }
 
     #[test]

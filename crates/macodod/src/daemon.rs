@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use macodo_core::config::Config;
 use macodo_core::counter::CounterTracker;
 use macodo_core::paths::Paths;
-use macodo_core::record::{Backfill, DimBucket, Event, MinuteBucket, Recorder};
+use macodo_core::record::{Backfill, DimBucket, Event, MinuteBucket, Recorder, SensorAgg};
 use macodo_core::store::{BootInfo, CollectorStatus, FlushBatch, Store};
 use macodo_core::timeutil::{hour_floor, local_day_start, minute_floor, now_f64};
 
@@ -179,6 +179,7 @@ struct Daemon {
     pending_dims: Vec<DimBucket>,
     pending_backfill: Vec<Backfill>,
     pending_events: Vec<Event>,
+    pending_sensors: Vec<((&'static str, String), SensorAgg)>,
     minutes_closed: u64,
     last_rollup_hour: i64,
     last_retention_day: i64,
@@ -239,13 +240,15 @@ pub fn run(opts: Options, signals: Receiver<Signal>) -> Result<(), String> {
         pending_dims: Vec::new(),
         pending_backfill: Vec::new(),
         pending_events: Vec::new(),
+        pending_sensors: Vec::new(),
         minutes_closed: 0,
         last_rollup_hour: 0,
         last_retention_day: 0,
     };
 
     log::info!(
-        "macodod v{VERSION} starting: db={} device={} boot={}",
+        "macodod v{VERSION} starting (pid {}): db={} device={} boot={}",
+        std::process::id(),
         d.paths.db().display(),
         device.model,
         d.boot.uuid
@@ -438,6 +441,8 @@ impl Daemon {
         }
         self.pending_backfill.append(&mut self.rec.backfill);
         self.pending_events.append(&mut self.rec.events);
+        // センサーは最新値だけでよいので、同じキーは後のもので上書きされる（書き込み側で最高・最低をまとめる）
+        self.pending_sensors.extend(std::mem::take(&mut self.rec.sensors));
         if !self.rec.rejected.is_empty() {
             log::error!("未登録のメトリクスを捨てました: {:?}", self.rec.rejected);
             self.rec.rejected.clear();
@@ -470,6 +475,7 @@ impl Daemon {
             backfill: &self.pending_backfill,
             dims: &self.pending_dims,
             events: &self.pending_events,
+            sensors: &self.pending_sensors,
             baselines: &baselines,
             baselines_removed: &removed,
             statuses: &statuses,
@@ -489,6 +495,7 @@ impl Daemon {
                 self.pending_dims.clear();
                 self.pending_backfill.clear();
                 self.pending_events.clear();
+                self.pending_sensors.clear();
             }
             Err(e) => {
                 log::error!("DB への書き込みに失敗（次回再試行）: {e}");
@@ -596,6 +603,7 @@ mod tests {
             pending_dims: Vec::new(),
             pending_backfill: Vec::new(),
             pending_events: Vec::new(),
+            pending_sensors: Vec::new(),
             minutes_closed: 0,
             last_rollup_hour: 0,
             last_retention_day: 0,

@@ -13,6 +13,10 @@ struct DevicesView: View {
                 RankingList(title: "打鍵数（アプリ別）", rows: store.dims("input.app.keystrokes", limit: 15), unit: "count")
             }
             HStack(alignment: .top, spacing: 30) {
+                RankingList(title: "起動した回数（アプリ）", rows: store.dims("apps.app.launches", limit: 15), unit: "count")
+                RankingList(title: "USB 機器（接続時間）", rows: store.dims("usb.dev.connected_s", limit: 15), unit: "s")
+            }
+            HStack(alignment: .top, spacing: 30) {
                 RankingList(title: "外部ディスプレイ", rows: store.dims("display.dev.connected_s", limit: 10), unit: "s")
                 RankingList(title: "音声出力デバイス", rows: store.dims("audio.dev.playing_s", limit: 10), unit: "s")
             }

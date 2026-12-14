@@ -20,7 +20,11 @@ struct OdometerView: View {
                          icon: "scroll", note: "うち慣性 \(Fmt.distance(lt("input.scroll_momentum_m")))")
                 StatCard(title: "コピー / ペースト", value: "\(Fmt.count(lt("input.copy_count"))) / \(Fmt.count(lt("input.paste_count")))",
                          icon: "doc.on.clipboard")
-                StatCard(title: "アプリ切り替え", value: Fmt.count(lt("apps.switches")), icon: "square.stack.3d.up")
+                StatCard(title: "アプリ切り替え", value: Fmt.count(lt("apps.switches")), icon: "square.stack.3d.up",
+                         note: "アプリの起動 \(Fmt.count(lt("apps.launches"))) 回")
+                StatCard(title: "デスクトップの切り替え", value: Fmt.count(lt("spaces.switches")), icon: "rectangle.split.3x1")
+                StatCard(title: "ダブルクリック", value: Fmt.count(lt("input.double_clicks")), icon: "cursorarrow.click.2",
+                         note: "トリプルクリック \(Fmt.count(lt("input.triple_clicks")))")
             }
             Text("電力・ハードウェア").font(.title3.bold())
             LazyVGrid(columns: cols, spacing: 14) {
@@ -35,6 +39,9 @@ struct OdometerView: View {
                 StatCard(title: "起きていた時間", value: Fmt.duration(lt("system.awake_s")), icon: "clock",
                          note: "使っていた \(Fmt.duration(lt("system.active_s")))")
                 StatCard(title: "最長無再起動", value: store.longestUptime.map(Fmt.duration) ?? "—", icon: "arrow.clockwise")
+                StatCard(title: "最高温度の記録", value: store.sensors.map(\.max).max().map { String(format: "%.1f ℃", $0) } ?? "—",
+                         icon: "thermometer.sun",
+                         note: store.sensors.max(by: { $0.max < $1.max }).map { "\($0.key)・\($0.maxAt.formatted(date: .abbreviated, time: .shortened))" })
                 StatCard(title: "熱が高かった時間", value: Fmt.duration(lt("thermal.heavy_s") + lt("thermal.trapping_s") + lt("thermal.sleeping_s")),
                          icon: "thermometer.high")
             }
@@ -51,6 +58,7 @@ struct OdometerView: View {
             }
             Text("デバイス").font(.title3.bold())
             LazyVGrid(columns: cols, spacing: 14) {
+                StatCard(title: "USB の抜き差し", value: Fmt.count(lt("usb.connect_count")) + " 回", icon: "cable.connector")
                 StatCard(title: "外部ディスプレイ", value: Fmt.duration(lt("display.external_s")), icon: "display",
                          note: "接続 \(Fmt.count(lt("display.connect_count"))) 回")
                 StatCard(title: "音声出力", value: Fmt.duration(lt("audio.playing_s")), icon: "speaker.wave.2")

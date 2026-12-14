@@ -80,6 +80,16 @@ pub struct Backfill {
     pub value: f64,
 }
 
+/// センサー 1 個の、1 分間の最新・最高・最低。
+#[derive(Clone, Debug, PartialEq)]
+pub struct SensorAgg {
+    pub group: &'static str,
+    pub last: f64,
+    pub min: f64,
+    pub max: f64,
+    pub ts: i64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub ts: f64,
@@ -99,6 +109,8 @@ pub struct Recorder {
     pub dims: DimBucket,
     pub backfill: Vec<Backfill>,
     pub events: Vec<Event>,
+    /// (kind, key) -> この 1 分間の値
+    pub sensors: BTreeMap<(&'static str, String), SensorAgg>,
     /// 未登録キーや種類違いで捨てた件数（デバッグ用）。
     pub rejected: BTreeSet<String>,
 }
@@ -110,6 +122,7 @@ impl Recorder {
             dims: DimBucket::new(crate::timeutil::hour_floor(now)),
             backfill: Vec::new(),
             events: Vec::new(),
+            sensors: BTreeMap::new(),
             rejected: BTreeSet::new(),
         }
     }
@@ -180,6 +193,22 @@ impl Recorder {
             }
             t = seg_end;
         }
+    }
+
+    /// センサーの値（kind = "temp" など）。1 分間の最新・最高・最低を保つ。
+    pub fn sensor(&mut self, kind: &'static str, key: &str, group: &'static str, v: f64, ts: i64) {
+        if !v.is_finite() {
+            return;
+        }
+        self.sensors
+            .entry((kind, key.to_string()))
+            .and_modify(|s| {
+                s.last = v;
+                s.ts = ts;
+                s.min = s.min.min(v);
+                s.max = s.max.max(v);
+            })
+            .or_insert(SensorAgg { group, last: v, min: v, max: v, ts });
     }
 
     pub fn event(&mut self, ts: f64, kind: &str, detail: Option<String>) {

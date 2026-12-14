@@ -46,11 +46,13 @@ impl Collector for Apps {
     }
 
     fn start(&mut self) -> CResult {
-        if !objc::observe_app_activation(true) {
+        if !objc::observe_apps(true) {
             return Err(CollectError::Unavailable("NSWorkspace の通知を購読できません".into()));
         }
-        if let Ok(mut v) = objc::APP_SWITCHES.lock() {
-            v.clear();
+        for list in [&objc::APP_SWITCHES, &objc::APP_LAUNCHES] {
+            if let Ok(mut v) = list.lock() {
+                v.clear();
+            }
         }
         let slot = objc::frontmost_app().map(|a| self.intern(&a)).unwrap_or(0);
         self.hub.shared.current_app.store(slot, Relaxed);
@@ -63,6 +65,12 @@ impl Collector for Apps {
             Ok(mut v) => std::mem::take(&mut *v),
             Err(_) => return Err(CollectError::Failed("APP_SWITCHES lock".into())),
         };
+        let launches: Vec<(f64, AppInfo)> = objc::APP_LAUNCHES.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+        for (_, app) in &launches {
+            rec.add("apps.launches", 1.0);
+            rec.dim("apps.app.launches", &app.bundle_id, 1.0);
+            rec.dim_label("app", &app.bundle_id, &app.name);
+        }
         let Some((mut slot, mut since)) = self.current else { return Ok(()) };
         if let Some(s) = ctx.sleep {
             since = since.max(s.end); // 眠っていた間は前面時間に数えない
@@ -85,7 +93,7 @@ impl Collector for Apps {
     }
 
     fn stop(&mut self) {
-        objc::observe_app_activation(false);
+        objc::observe_apps(false);
         self.hub.shared.current_app.store(0, Relaxed);
         self.current = None;
     }

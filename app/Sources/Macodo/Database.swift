@@ -21,7 +21,7 @@ final class Database {
     }
 
     /// このアプリが読めるスキーマの版（crates/macodo-core/src/schema.rs と合わせる）
-    static let supportedSchema: Int64 = 1
+    static let supportedSchema: Int64 = 2
 
     private var handle: OpaquePointer?
 
