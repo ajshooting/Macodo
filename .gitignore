@@ -1,0 +1,22 @@
+.DS_Store
+
+# Rust
+/target/
+
+# Xcode（Phase 3）
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# 開発用のデータ置き場・DB
+/.dev-data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# 署名用の証明書・鍵（絶対にコミットしない）
+*.p12
+*.cer
+*.pem
+*.key
+.env
