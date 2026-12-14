@@ -25,6 +25,7 @@ pub mod network;
 pub mod power;
 pub mod selfstats;
 pub mod soc_energy;
+pub mod ssd_health;
 pub mod storage;
 pub mod system;
 pub mod thermal;
@@ -127,6 +128,7 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
         Box::new(network::Network),
         Box::new(memory::Memory),
         Box::new(disk::Disk),
+        Box::new(ssd_health::SsdHealth::default()),
         Box::new(storage::Storage),
         Box::new(input::Keyboard::new(hub.clone())),
         Box::new(input::Shortcuts::new(hub.clone())),

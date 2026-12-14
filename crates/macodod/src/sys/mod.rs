@@ -12,6 +12,7 @@ pub mod clock;
 pub mod iokit;
 pub mod ioreport;
 pub mod notify;
+pub mod nvme;
 pub mod objc;
 pub mod runloop;
 pub mod signals;

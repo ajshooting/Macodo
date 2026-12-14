@@ -126,6 +126,13 @@ pub const COLLECTORS: &[CollectorDef] = &[
         toggleable: true,
     },
     CollectorDef {
+        id: "ssd_health",
+        title: "SSD の寿命",
+        description: "NVMe SMART: 寿命消費率・出荷時からの総書き込み量・通電時間など（1 時間ごと）",
+        permission: None,
+        toggleable: true,
+    },
+    CollectorDef {
         id: "storage",
         title: "ストレージ空き容量",
         description: "起動ボリュームの空き容量の推移",
@@ -288,6 +295,16 @@ pub const METRICS: &[MetricDef] = &[
     counter("disk.write_ops", "disk", "count"),
     dim_counter("disk.dev.read_bytes", "disk", "bytes", "disk"),
     dim_counter("disk.dev.write_bytes", "disk", "bytes", "disk"),
+    // --- ssd_health（NVMe SMART。出荷時からの累積値をゲージとして記録）
+    gauge("ssd.percentage_used", "ssd_health", "%"),
+    gauge("ssd.available_spare", "ssd_health", "%"),
+    gauge("ssd.lifetime_written_bytes", "ssd_health", "bytes"),
+    gauge("ssd.lifetime_read_bytes", "ssd_health", "bytes"),
+    gauge("ssd.power_on_hours", "ssd_health", "h"),
+    gauge("ssd.power_cycles", "ssd_health", "count"),
+    gauge("ssd.unsafe_shutdowns", "ssd_health", "count"),
+    gauge("ssd.media_errors", "ssd_health", "count"),
+    gauge("ssd.temperature_c", "ssd_health", "degC"),
     // --- storage
     gauge("storage.free_bytes", "storage", "bytes"),
     gauge("storage.total_bytes", "storage", "bytes"),

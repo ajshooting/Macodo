@@ -89,6 +89,7 @@ pub fn fmt_value(unit: &str, v: f64) -> String {
         "J" => fmt_energy(v),
         "W" => format!("{v:.1} W"),
         "rpm" => format!("{v:.0} rpm"),
+        "h" => format!("{} 時間", fmt_count(v)),
         "rev" => format!("{} 回転", fmt_count(v)),
         "m" => fmt_distance(v),
         _ => format!("{v} {unit}"),
@@ -421,6 +422,15 @@ pub fn debug(args: &[String]) -> R {
             println!("({n} channels)");
             Ok(())
         }
+        Some("smart") => {
+            let (dev, name) = crate::sys::nvme::find_device().ok_or("SMART に対応した NVMe SSD がありません")?;
+            let s = crate::sys::nvme::read_smart(&dev)?;
+            println!("{name}");
+            println!("{s:#?}");
+            println!("総書き込み: {}", fmt_bytes(s.data_units_written as f64 * crate::sys::nvme::SmartLog::UNIT_BYTES));
+            println!("総読み込み: {}", fmt_bytes(s.data_units_read as f64 * crate::sys::nvme::SmartLog::UNIT_BYTES));
+            Ok(())
+        }
         Some("smc-list") => {
             // 指定した接頭辞のキーを全部読む（例: debug smc-list P）
             let prefix = args.get(1).cloned().unwrap_or_default();
@@ -466,7 +476,7 @@ pub fn debug(args: &[String]) -> R {
             }
             Ok(())
         }
-        _ => Err("使い方: macodod debug ioreport [group] [秒] | ioreport-energy [秒] | smc [キー ...]".into()),
+        _ => Err("使い方: macodod debug ioreport [group] [秒] | ioreport-energy [秒] | smc [キー ...] | smc-list [接頭辞] | smart".into()),
     }
 }
 

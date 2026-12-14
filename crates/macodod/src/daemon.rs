@@ -67,6 +67,20 @@ struct Slot {
 }
 
 impl Slot {
+    fn new(c: Box<dyn Collector>) -> Slot {
+        Slot {
+            c,
+            enabled: false,
+            state: SlotState::Disabled,
+            error_count: 0,
+            last_error: None,
+            failed_this_minute: false,
+            covered_last_minute: false,
+            retry_at: 0.0,
+            written: None,
+        }
+    }
+
     fn id(&self) -> &'static str {
         self.c.id()
     }
@@ -187,20 +201,7 @@ pub fn run(opts: Options, signals: Receiver<Signal>) -> Result<(), String> {
         store,
         tracker,
         rec: Recorder::new(now as i64),
-        slots: collectors::all(&opts.paths)
-            .into_iter()
-            .map(|c| Slot {
-                c,
-                enabled: false,
-                state: SlotState::Disabled,
-                error_count: 0,
-                last_error: None,
-                failed_this_minute: false,
-                covered_last_minute: false,
-                retry_at: 0.0,
-                written: None,
-            })
-            .collect(),
+        slots: collectors::all(&opts.paths).into_iter().map(Slot::new).collect(),
         boot,
         paths: opts.paths,
         pending: Vec::new(),
@@ -483,5 +484,156 @@ impl Daemon {
                 Err(e) => log::error!("retention failed: {e}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use macodo_core::record::Recorder;
+    use macodo_core::store::DeviceInfo;
+
+    /// 振る舞いを指定できる偽のコレクター（テスト専用）。
+    enum Behavior {
+        Good,
+        FailStart(CollectError),
+        FailTick,
+        PanicTick,
+        PanicMinute,
+    }
+
+    struct Fake {
+        id: &'static str,
+        b: Behavior,
+    }
+
+    impl Collector for Fake {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn start(&mut self) -> collectors::CResult {
+            match &self.b {
+                Behavior::FailStart(e) => Err(e.clone()),
+                _ => Ok(()),
+            }
+        }
+        fn tick(&mut self, ctx: &TickCtx, rec: &mut Recorder) -> collectors::CResult {
+            match self.b {
+                Behavior::FailTick => Err(CollectError::Failed("boom".into())),
+                Behavior::PanicTick => panic!("panic in tick (expected in test)"),
+                _ => {
+                    rec.add("system.awake_s", ctx.dt_awake);
+                    Ok(())
+                }
+            }
+        }
+        fn minute(&mut self, _ctx: &mut MinuteCtx, rec: &mut Recorder) -> collectors::CResult {
+            if let Behavior::PanicMinute = self.b {
+                panic!("panic in minute (expected in test)");
+            }
+            rec.add("net.rx_bytes", 1.0);
+            Ok(())
+        }
+    }
+
+    fn daemon(fakes: Vec<Fake>) -> Daemon {
+        let store = Store::with_connection(
+            macodo_core::db::open_memory().unwrap(),
+            &DeviceInfo { hw_uuid: "T".into(), model: "M".into() },
+            0,
+        )
+        .unwrap();
+        let mut d = Daemon {
+            paths: Paths::new(Some(std::env::temp_dir().join("macodo-daemon-test-unused"))),
+            cfg: Config::default(),
+            cfg_mtime: None,
+            store,
+            tracker: CounterTracker::new("B"),
+            boot: BootInfo { uuid: "B".into(), boot_ts: 0 },
+            rec: Recorder::new(1_800_000_000),
+            slots: fakes.into_iter().map(|f| Slot::new(Box::new(f) as Box<dyn Collector>)).collect(),
+            pending: Vec::new(),
+            pending_dims: Vec::new(),
+            pending_backfill: Vec::new(),
+            pending_events: Vec::new(),
+            minutes_closed: 0,
+            last_rollup_hour: 0,
+            last_retention_day: 0,
+        };
+        for s in &mut d.slots {
+            s.enabled = true;
+            s.start(1_800_000_000.0);
+        }
+        d
+    }
+
+    fn state(d: &Daemon, id: &str) -> String {
+        d.slots.iter().find(|s| s.id() == id).unwrap().status().state
+    }
+
+    #[test]
+    fn one_failing_collector_does_not_stop_others() {
+        // panic の既定の出力はテストのノイズになるので抑える
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let mut d = daemon(vec![
+            Fake { id: "good", b: Behavior::Good },
+            Fake { id: "flaky", b: Behavior::FailTick },
+            Fake { id: "panics", b: Behavior::PanicTick },
+            Fake { id: "panics_minute", b: Behavior::PanicMinute },
+            Fake { id: "noperm", b: Behavior::FailStart(CollectError::Permission("no".into())) },
+            Fake { id: "absent", b: Behavior::FailStart(CollectError::Unavailable("no".into())) },
+        ]);
+        let ctx = TickCtx { now: 1_800_000_010.0, dt_awake: 5.0, sleep: None };
+        d.tick(&ctx);
+        d.tick(&ctx);
+        d.close_minute(1_800_000_060.0, 1_800_000_060);
+        std::panic::set_hook(hook);
+
+        assert_eq!(state(&d, "good"), "ok");
+        // tick は失敗したが minute は成功したので ok に戻る。エラー回数は残り、この分は観測区間に入らない
+        assert_eq!(state(&d, "flaky"), "ok");
+        assert_eq!(d.slots.iter().find(|s| s.id() == "flaky").unwrap().error_count, 2);
+        assert_eq!(state(&d, "panics"), "crashed");
+        assert_eq!(state(&d, "panics_minute"), "crashed");
+        assert_eq!(state(&d, "noperm"), "permission");
+        assert_eq!(state(&d, "absent"), "unavailable");
+
+        // 権限待ちは 60 秒、非対応は 600 秒で再試行
+        let retry = |id: &str| d.slots.iter().find(|s| s.id() == id).unwrap().retry_at - 1_800_000_000.0;
+        assert_eq!(retry("noperm"), RETRY_PERMISSION_SECS);
+        assert_eq!(retry("absent"), RETRY_START_SECS);
+
+        // 正常なものだけが観測区間に入り、値も記録されている
+        let m = &d.pending[0];
+        let covered: Vec<&str> = m.covered.keys().copied().collect();
+        assert_eq!(covered, vec!["good"]);
+        assert_eq!(m.counters["net.rx_bytes"], 2.0); // good と flaky（minute は成功）
+        assert_eq!(m.counters["system.awake_s"], 20.0); // good と panics_minute が 5 秒 × 2 回ずつ
+
+        // 書き込みも通る
+        d.flush(1_800_000_061.0);
+        assert!(d.pending.is_empty());
+    }
+
+    #[test]
+    fn recovers_after_transient_error() {
+        let mut s = Slot::new(Box::new(Fake { id: "x", b: Behavior::Good }));
+        s.enabled = true;
+        s.start(0.0);
+        s.handle(1.0, Ok(Err(CollectError::Failed("once".into()))), "tick");
+        assert_eq!(s.status().state, "error");
+        assert!(s.active());
+        s.handle(2.0, Ok(Ok(())), "tick");
+        assert_eq!(s.status().state, "ok");
+        assert_eq!(s.status().error_count, 1);
+    }
+
+    #[test]
+    fn sleep_span_prefers_waketime_but_stays_in_range() {
+        let s = sleep_span(100.0, 1000.0, 600.0);
+        assert!(s.start >= 100.0 && s.end <= 1001.0);
+        assert!((s.end - s.start) <= 600.0 + 1e-9);
+        assert_eq!(s.secs, 600.0);
     }
 }
