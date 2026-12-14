@@ -11,12 +11,20 @@ use macodo_core::counter::CounterTracker;
 use macodo_core::paths::Paths;
 use macodo_core::record::Recorder;
 
+pub mod apps;
 pub mod battery;
+pub mod clipboard;
 pub mod disk;
+pub mod displays;
+pub mod fans;
+pub mod input;
 pub mod lid;
+pub mod media;
 pub mod memory;
 pub mod network;
+pub mod power;
 pub mod selfstats;
+pub mod soc_energy;
 pub mod storage;
 pub mod system;
 pub mod thermal;
@@ -26,7 +34,6 @@ pub enum CollectError {
     /// このマシンには無い（バッテリー無しのデスクトップ等）。定期的に start を再試行する。
     Unavailable(String),
     /// 権限が無い（入力監視など）。定期的に start を再試行する。
-    #[allow(dead_code)] // Phase 2（入力監視）で使う
     Permission(String),
     /// 一時的な失敗。次の周期で再度呼ぶ。
     Failed(String),
@@ -108,15 +115,28 @@ pub trait Collector {
 
 /// 全コレクター（registry::COLLECTORS と同じ順）。
 pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
+    let hub = input::InputHub::new();
     vec![
         Box::new(system::System::default()),
         Box::new(thermal::Thermal::default()),
+        Box::new(power::Power::default()),
+        Box::new(soc_energy::SocEnergy::default()),
+        Box::new(fans::Fans::default()),
         Box::new(battery::Battery::default()),
         Box::new(lid::Lid::default()),
         Box::new(network::Network),
         Box::new(memory::Memory),
         Box::new(disk::Disk),
         Box::new(storage::Storage),
+        Box::new(input::Keyboard::new(hub.clone())),
+        Box::new(input::Shortcuts::new(hub.clone())),
+        Box::new(input::Mouse::new(hub.clone())),
+        Box::new(clipboard::Clipboard),
+        Box::new(apps::Apps::new(hub)),
+        Box::new(displays::Displays::default()),
+        Box::new(media::Audio::default()),
+        Box::new(media::Mic::default()),
+        Box::new(media::Camera::default()),
         Box::new(selfstats::SelfStats::new(paths.clone())),
     ]
 }

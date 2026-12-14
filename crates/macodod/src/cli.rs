@@ -61,6 +61,21 @@ pub fn fmt_count(v: f64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
+/// J を読みやすい単位に（Wh / kWh も併記）。
+pub fn fmt_energy(j: f64) -> String {
+    if j >= 3.6e6 {
+        format!("{:.3} kWh", j / 3.6e6)
+    } else if j >= 3600.0 {
+        format!("{:.2} Wh ({} J)", j / 3600.0, fmt_count(j))
+    } else {
+        format!("{j:.1} J")
+    }
+}
+
+pub fn fmt_distance(m: f64) -> String {
+    if m >= 1000.0 { format!("{:.3} km", m / 1000.0) } else { format!("{m:.2} m") }
+}
+
 pub fn fmt_value(unit: &str, v: f64) -> String {
     match unit {
         "bytes" => fmt_bytes(v),
@@ -71,6 +86,11 @@ pub fn fmt_value(unit: &str, v: f64) -> String {
         "%" => format!("{v:.1} %"),
         "degC" => format!("{v:.1} °C"),
         "mAh" => format!("{v:.0} mAh"),
+        "J" => fmt_energy(v),
+        "W" => format!("{v:.1} W"),
+        "rpm" => format!("{v:.0} rpm"),
+        "rev" => format!("{} 回転", fmt_count(v)),
+        "m" => fmt_distance(v),
         _ => format!("{v} {unit}"),
     }
 }
@@ -102,7 +122,7 @@ pub fn status(paths: &Paths) -> R {
                 now - t
             );
         }
-        None => println!("デーモン: まだ一度も書き込んでいません"),
+        None => println!("デーモン: まだ書き込んでいません（起動後、最初の分の区切りで書き込みます）"),
     }
 
     println!("\nコレクター:");
@@ -113,12 +133,12 @@ pub fn status(paths: &Paths) -> R {
             (Some(a), Some(b)) => format!("{} 〜 {}", format_local(a), format_local(b)),
             _ => String::new(),
         };
-        println!("  {:<8} {:<10} {:<11} {}", c.id, state, c.title, span);
+        println!("  {:<10} {:<10} {:<14} {}", c.id, state, c.title, span);
         if let Some(d) = c.detail.filter(|_| on) {
-            println!("           └ {d}");
+            println!("             └ {d}");
         }
         if c.error_count > 0 {
-            println!("           └ エラー {} 回（最後: {}）", c.error_count, c.last_error.unwrap_or_default());
+            println!("             └ エラー {} 回（最後: {}）", c.error_count, c.last_error.unwrap_or_default());
         }
     }
 
@@ -149,6 +169,10 @@ pub fn stats(paths: &Paths, today: bool) -> R {
         println!("生涯累計");
         query::lifetime_counters(&conn).map_err(e)?
     };
+    // 機能ごとに registry の順でまとめる
+    let order = |c: &str| registry::COLLECTORS.iter().position(|d| d.id == c).unwrap_or(usize::MAX);
+    let mut rows = rows;
+    rows.sort_by(|a, b| (order(&a.collector), &a.key).cmp(&(order(&b.collector), &b.key)));
     let mut last_collector = String::new();
     for r in &rows {
         if r.collector != last_collector {
@@ -344,6 +368,120 @@ pub fn probe(paths: &Paths, args: &[String]) -> R {
         println!("\nイベント");
         for ev in &rec.events {
             println!("  {} {} {}", format_local(ev.ts as i64), ev.kind, ev.detail.clone().unwrap_or_default());
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- debug（実機調査用）
+
+/// `macodod debug ioreport [group]` など、非公開 API の生の値を見るための調査コマンド。
+pub fn debug(args: &[String]) -> R {
+    match args.first().map(String::as_str) {
+        Some("ioreport") => {
+            let group = args.get(1).map(String::as_str).unwrap_or("Energy Model");
+            let secs: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2.0);
+            let sub = crate::sys::ioreport::Subscription::new(group)
+                .ok_or(format!("IOReport: グループ {group} を購読できません"))?;
+            let a = sub.sample().ok_or("IOReport: サンプルを取れません")?;
+            std::thread::sleep(Duration::from_secs_f64(secs));
+            let b = sub.sample().ok_or("IOReport: サンプルを取れません")?;
+            println!("{:<28} {:<20} {:<6} {:>20} {:>14} {:>10}", "channel", "subgroup", "unit", "value", "delta", "W");
+            for (x, y) in a.iter().zip(b.iter()) {
+                let d = y.value - x.value;
+                let w = y.joules().zip(x.joules()).map(|(j1, j0)| (j1 - j0) / secs);
+                println!(
+                    "{:<28} {:<20} {:<6} {:>20} {:>14} {:>10}",
+                    y.name,
+                    y.subgroup,
+                    y.unit,
+                    y.value,
+                    d,
+                    w.map(|w| format!("{w:.3}")).unwrap_or_default()
+                );
+            }
+            Ok(())
+        }
+        Some("ioreport-energy") => {
+            // 全グループから、単位がジュール系のチャネルを探し、更新されているかを見る
+            let secs: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+            let sub = crate::sys::ioreport::Subscription::all().ok_or("IOReport: 全チャネルを購読できません")?;
+            let a = sub.sample().ok_or("IOReport: サンプルを取れません")?;
+            std::thread::sleep(Duration::from_secs_f64(secs));
+            let b = sub.sample().ok_or("IOReport: サンプルを取れません")?;
+            let mut n = 0;
+            for (x, y) in a.iter().zip(b.iter()) {
+                if y.joules().is_none() || x.name != y.name {
+                    continue;
+                }
+                n += 1;
+                let w = (y.joules().unwrap_or(0.0) - x.joules().unwrap_or(0.0)) / secs;
+                println!("{:<22} {:<26} {:<28} {:<4} {:>18} {:>10.3} W", y.group, y.subgroup, y.name, y.unit, y.value, w);
+            }
+            println!("({n} channels)");
+            Ok(())
+        }
+        Some("smc-list") => {
+            // 指定した接頭辞のキーを全部読む（例: debug smc-list P）
+            let prefix = args.get(1).cloned().unwrap_or_default();
+            let smc = crate::sys::smc::Smc::open().ok_or("AppleSMC を開けません")?;
+            let n = smc.key_count().ok_or("#KEY を読めません")?;
+            println!("keys: {n}");
+            for i in 0..n {
+                let Some(k) = smc.key_at(i) else { continue };
+                if !k.starts_with(&prefix) {
+                    continue;
+                }
+                if let Some((t, b)) = smc.read_raw(&k) {
+                    let v = crate::sys::smc::decode(&t, &b).map(|v| format!("{v:.3}")).unwrap_or_default();
+                    println!("{k:<6} {t:<6} {v}");
+                }
+            }
+            Ok(())
+        }
+        Some("smc") => {
+            let smc = crate::sys::smc::Smc::open().ok_or("AppleSMC を開けません")?;
+            let keys: Vec<String> = if args.len() > 1 {
+                args[1..].to_vec()
+            } else {
+                let n = smc.read_f64("FNum").unwrap_or(0.0) as usize;
+                let mut k = vec!["FNum".to_string()];
+                for i in 0..n {
+                    for s in ["Ac", "Mn", "Mx", "Tg"] {
+                        k.push(format!("F{i}{s}"));
+                    }
+                }
+                k.push("PSTR".into());
+                k
+            };
+            for k in keys {
+                match smc.read_raw(&k) {
+                    Some((t, b)) => println!(
+                        "{k:<6} {t:<6} {:<24} {}",
+                        crate::sys::smc::hex(&b),
+                        crate::sys::smc::decode(&t, &b).map(|v| format!("{v:.3}")).unwrap_or_default()
+                    ),
+                    None => println!("{k:<6} (読めません)"),
+                }
+            }
+            Ok(())
+        }
+        _ => Err("使い方: macodod debug ioreport [group] [秒] | ioreport-energy [秒] | smc [キー ...]".into()),
+    }
+}
+
+// ---------------------------------------------------------------- permissions
+
+pub fn permissions(args: &[String]) -> R {
+    let ok = crate::sys::cgevent::listen_access();
+    println!("入力監視: {}", if ok { "許可されています" } else { "許可されていません" });
+    if !ok {
+        println!("  キーボード・ショートカットの記録に必要です（マウスなど他の記録は許可が無くても続きます）。");
+        println!("  システム設定 > プライバシーとセキュリティ > 入力監視 で、このプログラム");
+        println!("  （ターミナルから起動した場合はそのターミナルアプリ）を許可してください。");
+        if args.iter().any(|a| a == "--request") {
+            let r = crate::sys::cgevent::request_listen_access();
+            println!("許可を求めました: {}", if r { "許可済み" } else { "ダイアログを確認してください" });
         }
     }
     Ok(())

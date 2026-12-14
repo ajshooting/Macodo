@@ -23,6 +23,8 @@ const USAGE: &str = "\
   export [--table samples|dims|events] [--res 1m|1h|1d] [--format csv|json]
          [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--out FILE]
   probe [ID ...]           DB に書かずに各コレクターを 3 秒動かして結果を表示
+  permissions [--request]  入力監視の許可の状態（--request で許可を求めるダイアログを出す）
+  debug ...                実機調査用（ioreport / ioreport-energy / smc / smc-list）
   version
 
 データの場所: ~/Library/Application Support/Macodo/（MACODO_DATA_DIR か --data-dir で変更）
@@ -62,7 +64,17 @@ fn main() {
             // 他のスレッドを作る前にシグナルをブロックする
             let signals = sys::signals::install();
             logging::init(verbose);
-            daemon::run(daemon::Options { paths, exit_after }, signals)
+            let main_loop = sys::runloop::main_handle();
+            let sampler = std::thread::Builder::new()
+                .name("sampler".into())
+                .spawn(move || {
+                    let r = daemon::run(daemon::Options { paths, exit_after }, signals);
+                    main_loop.stop();
+                    r
+                })
+                .expect("spawn sampler");
+            sys::runloop::run_main();
+            sampler.join().unwrap_or_else(|_| Err("sampler thread panicked".into()))
         }
         "status" => cli::status(&paths),
         "stats" => {
@@ -75,6 +87,8 @@ fn main() {
             logging::init(verbose);
             cli::probe(&paths, &args)
         }
+        "debug" => cli::debug(&args),
+        "permissions" => cli::permissions(&args),
         "version" | "--version" | "-V" => {
             println!("macodod {}", daemon::VERSION);
             Ok(())

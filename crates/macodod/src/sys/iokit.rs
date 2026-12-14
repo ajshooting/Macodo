@@ -31,6 +31,7 @@ unsafe extern "C" {
         allocator: CFAllocatorRef,
         options: u32,
     ) -> CFTypeRef;
+    fn IORegistryEntryGetName(entry: RawObject, name: *mut c_char) -> KernReturn;
     fn IORegistryEntrySearchCFProperty(
         entry: RawObject,
         plane: *const c_char,
@@ -85,6 +86,20 @@ impl IoObject {
             out.push(IoObject(o));
         }
         out
+    }
+
+    pub fn raw(&self) -> RawObject {
+        self.0
+    }
+
+    /// IORegistry 上の名前（例: "AppleSMCKeysEndpoint"）。
+    pub fn name(&self) -> Option<String> {
+        let mut buf = [0 as c_char; 128];
+        let kr = unsafe { IORegistryEntryGetName(self.0, buf.as_mut_ptr()) };
+        if kr != 0 {
+            return None;
+        }
+        Some(unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned())
     }
 
     /// このエントリ自身のプロパティ。

@@ -58,7 +58,8 @@ impl CounterTracker {
         let result = match self.map.get(key) {
             None => None,
             Some(prev) if prev.boot != self.boot => Some(raw),
-            Some(prev) if raw >= prev.raw => Some(raw - prev.raw),
+            Some(prev) if raw == prev.raw => return Some(0), // 変化なし: DB を書き直さない
+            Some(prev) if raw > prev.raw => Some(raw - prev.raw),
             Some(_) => Some(raw),
         };
         self.map.insert(key.to_string(), Baseline { boot: self.boot.clone(), raw, ts: now });
@@ -131,6 +132,15 @@ mod tests {
         let mut t = CounterTracker::new("B");
         t.load([("net:en0:rx".to_string(), b("A", 1_000))]);
         assert_eq!(t.delta("net:en0:rx", 5_000, 0), Some(5_000));
+    }
+
+    #[test]
+    fn unchanged_value_is_not_rewritten() {
+        let mut t = CounterTracker::new("A");
+        t.delta("disk:disk0:wb", 10, 0);
+        t.commit();
+        assert_eq!(t.delta("disk:disk0:wb", 10, 60), Some(0));
+        assert!(t.pending().0.is_empty());
     }
 
     #[test]

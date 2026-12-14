@@ -25,8 +25,17 @@ use crate::sys::{self, clock::Clock, signals::Signal, sysctl};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// 開始に失敗した（無い・権限が無い）コレクターを再試行する間隔。
+/// 開始に失敗した（無い・壊れている）コレクターを再試行する間隔。
 const RETRY_START_SECS: f64 = 600.0;
+/// 権限が無いコレクターの再試行間隔（許可されたらすぐ記録を始めたいので短め）。
+const RETRY_PERMISSION_SECS: f64 = 60.0;
+
+fn retry_after(e: &CollectError) -> f64 {
+    match e {
+        CollectError::Permission(_) => RETRY_PERMISSION_SECS,
+        _ => RETRY_START_SECS,
+    }
+}
 /// DB に書けない状態が続いたときにメモリに溜めておく上限（分）。
 const MAX_PENDING_MINUTES: usize = 24 * 60;
 
@@ -96,7 +105,7 @@ impl Slot {
         if e.is_persistent() {
             self.c.stop();
             self.state = SlotState::Waiting(e.clone());
-            self.retry_at = now + RETRY_START_SECS;
+            self.retry_at = now + retry_after(e);
         } else {
             self.state = SlotState::Error(msg);
         }
@@ -110,13 +119,13 @@ impl Slot {
             }
             Ok(Err(e)) => {
                 if e.is_persistent() {
-                    log::info!("{}: {}（{} 秒後に再試行）", self.id(), e.message(), RETRY_START_SECS);
+                    log::info!("{}: {}（{} 秒後に再試行）", self.id(), e.message(), retry_after(&e));
+                    self.retry_at = now + retry_after(&e);
                     self.state = SlotState::Waiting(e);
-                    self.retry_at = now + RETRY_START_SECS;
                 } else {
                     self.record_error(now, &e);
+                    self.retry_at = now + retry_after(&e);
                     self.state = SlotState::Waiting(e);
-                    self.retry_at = now + RETRY_START_SECS;
                 }
             }
             Err(_) => self.crash("panic in start"),

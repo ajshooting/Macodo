@@ -5,10 +5,17 @@
 
 pub mod cf;
 pub mod cg;
+pub mod cgevent;
+pub mod cmio;
+pub mod coreaudio;
 pub mod clock;
 pub mod iokit;
+pub mod ioreport;
 pub mod notify;
+pub mod objc;
+pub mod runloop;
 pub mod signals;
+pub mod smc;
 pub mod sysctl;
 
 use macodo_core::store::{BootInfo, DeviceInfo};
