@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
@@ -66,6 +67,12 @@ struct DashboardView: View {
                 try? await Task.sleep(for: .seconds(30))
             }
         }
+        // 開いている間だけ Dock と Cmd+Tab に出す（閉じたらメニューバーだけに戻る）
+        .onAppear {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+        }
+        .onDisappear { NSApp.setActivationPolicy(.accessory) }
     }
 }
 
