@@ -21,7 +21,7 @@ use macodo_core::store::{BootInfo, CollectorStatus, FlushBatch, Store};
 use macodo_core::timeutil::{hour_floor, local_day_start, minute_floor, now_f64};
 
 use crate::collectors::{self, CollectError, Collector, MinuteCtx, SleepSpan, TickCtx};
-use crate::sys::{self, clock::Clock, signals::Signal, sysctl};
+use crate::sys::{self, clock::Clock, lock, signals::Signal, sysctl};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -184,7 +184,38 @@ struct Daemon {
     last_retention_day: i64,
 }
 
+/// 二重起動防止のロックを取る。他の macodod が動いていれば、終わるまで 5 秒おきに確かめながら待つ。
+/// 待っている間に終了の指示が来たら None。
+fn acquire_lock(paths: &Paths, signals: &Receiver<Signal>) -> Result<Option<lock::InstanceLock>, String> {
+    let mut state = lock::try_lock(&paths.lock()).map_err(|e| format!("lock: {e}"))?;
+    let mut logged = false;
+    loop {
+        match state {
+            lock::TryLock::Acquired(l) => {
+                if logged {
+                    log::info!("先に動いていた macodod が終わったので、記録を引き継ぎます");
+                }
+                return Ok(Some(l));
+            }
+            lock::TryLock::Busy(file) => {
+                if !logged {
+                    log::info!("別の macodod が記録中です。終わるまで待ちます（二重に数えないため）");
+                    logged = true;
+                }
+                match signals.recv_timeout(Duration::from_secs(5)) {
+                    Ok(Signal::Terminate) | Err(RecvTimeoutError::Disconnected) => return Ok(None),
+                    _ => {}
+                }
+                state = lock::retry(file).map_err(|e| format!("lock: {e}"))?;
+            }
+        }
+    }
+}
+
 pub fn run(opts: Options, signals: Receiver<Signal>) -> Result<(), String> {
+    let Some(_instance_lock) = acquire_lock(&opts.paths, &signals)? else {
+        return Ok(());
+    };
     let clock = Clock::new();
     let started = Instant::now();
     let now = now_f64();

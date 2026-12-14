@@ -20,7 +20,7 @@ echo "==> Macodo (swift)"
 swift build -c release --package-path "$ROOT/app"
 BIN_DIR=$(swift build -c release --package-path "$ROOT/app" --show-bin-path)
 
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchAgents"
 cp -f "$BIN_DIR/Macodo" "$APP/Contents/MacOS/Macodo"
 cp -f "$ROOT/target/release/macodod" "$APP/Contents/MacOS/macodod"
 
@@ -42,6 +42,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# SMAppService.agent(plistName:) が読む LaunchAgent の定義。
+# KeepAlive: 異常終了しても launchd が起こし直す（30 秒あける）。Aqua: GUI セッションでだけ動かす（イベントタップ等のため）。
+cat > "$APP/Contents/Library/LaunchAgents/app.macodo.agent.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>app.macodo.agent</string>
+  <key>BundleProgram</key><string>Contents/MacOS/macodod</string>
+  <key>ProgramArguments</key>
+  <array><string>macodod</string><string>run</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array><string>app.macodo.Macodo</string></array>
+</dict>
+</plist>
+PLIST
+plutil -lint "$APP/Contents/Library/LaunchAgents/app.macodo.agent.plist" >/dev/null
 
 echo "==> sign"
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then

@@ -35,6 +35,11 @@ impl Paths {
         self.dir.join(CONFIG_FILE)
     }
 
+    /// 二重起動防止のロックファイル
+    pub fn lock(&self) -> PathBuf {
+        self.dir.join("macodod.lock")
+    }
+
     /// DB 本体 + WAL + SHM の合計バイト数。
     pub fn db_total_bytes(&self) -> u64 {
         let db = self.db();

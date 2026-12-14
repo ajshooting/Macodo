@@ -9,27 +9,14 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("常駐と許可").font(.title3.bold())
+                SetupView(showsDoneButton: false)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text("記録する機能").font(.title3.bold())
                 Text("オフにすると、その間は記録しません（「0」ではなく「記録なし」として扱います）。変更は数秒でデーモンに反映されます。")
                     .font(.callout).foregroundStyle(.secondary)
-            }
-            if store.collectors.contains(where: { $0.state == "permission" && store.isEnabled($0.id) }) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "lock.shield").foregroundStyle(.orange).font(.title2)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("キーボードとショートカットの記録には「入力監視」の許可が必要です").font(.headline)
-                        Text("システム設定 > プライバシーとセキュリティ > 入力監視 で macodod を許可してください。許可すると 1 分以内に記録が始まります。他の機能は許可が無くても記録を続けています。")
-                            .font(.callout).fixedSize(horizontal: false, vertical: true)
-                        Button("入力監視の設定を開く") {
-                            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
-                                NSWorkspace.shared.open(u)
-                            }
-                        }
-                    }
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.1)))
             }
             VStack(spacing: 0) {
                 ForEach(store.collectors) { c in

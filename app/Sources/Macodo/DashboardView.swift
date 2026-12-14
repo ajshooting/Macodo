@@ -28,6 +28,9 @@ enum Page: String, CaseIterable, Identifiable {
 struct DashboardView: View {
     @Environment(DataStore.self) private var store
     @State private var page: Page? = .odometer
+    @AppStorage("setup.completed") private var setupCompleted = false
+    @State private var showSetup = false
+    @State private var agentState = Agent.state
 
     var body: some View {
         NavigationSplitView {
@@ -37,6 +40,16 @@ struct DashboardView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
             VStack(spacing: 0) {
+                if agentState != .enabled {
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text("記録の自動起動が有効になっていません（\(agentState.text)）。")
+                        Spacer()
+                        Button("準備を開く") { showSetup = true }
+                    }
+                    .padding(10)
+                    .background(Color.orange.opacity(0.12))
+                }
                 if let e = store.error {
                     Text(e)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -71,6 +84,11 @@ struct DashboardView: View {
         .onAppear {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate()
+            agentState = Agent.state
+            if !setupCompleted { showSetup = true }
+        }
+        .sheet(isPresented: $showSetup, onDismiss: { agentState = Agent.state }) {
+            SetupView().environment(store)
         }
         .onDisappear { NSApp.setActivationPolicy(.accessory) }
     }

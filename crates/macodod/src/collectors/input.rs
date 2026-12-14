@@ -161,6 +161,12 @@ impl InputHub {
         let want_keys = sh.keyboard_on.load(Relaxed) || sh.shortcuts_on.load(Relaxed);
         if want_keys && taps.keys.is_none() {
             if !cgevent::listen_access() {
+                // 許可を求めるダイアログを、このプロセスで 1 回だけ出す（システム設定の一覧にも載る）
+                static REQUESTED: AtomicBool = AtomicBool::new(false);
+                if !REQUESTED.swap(true, Relaxed) {
+                    log::info!("入力監視の許可を求めます");
+                    cgevent::request_listen_access();
+                }
                 return Err(CollectError::Permission(
                     "入力監視の許可がありません（システム設定 > プライバシーとセキュリティ > 入力監視）".into(),
                 ));

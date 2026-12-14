@@ -21,6 +21,10 @@ struct MenuBarView: View {
             if let e = store.error {
                 Text(e).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
+            if Agent.state != .enabled {
+                Text("自動起動が有効になっていません。ダッシュボードの「準備」から設定できます。")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             Text("今日").font(.subheadline).foregroundStyle(.secondary)
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {

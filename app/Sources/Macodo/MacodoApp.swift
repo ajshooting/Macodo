@@ -36,6 +36,7 @@ struct MacodoApp: App {
         if CommandLine.arguments.contains("--selftest") {
             MainActor.assumeIsolated { SelfTest.run() }
         }
+        Agent.handleCommandLine()
     }
 
     var body: some Scene {
