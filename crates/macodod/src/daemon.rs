@@ -255,6 +255,15 @@ pub fn run(opts: Options, signals: Receiver<Signal>) -> Result<(), String> {
     }
     d.rec.event(now, "daemon_start", Some(format!("v{VERSION} pid {}", std::process::id())));
     d.reload_config(now, true);
+    // 起動したことをすぐ書く（最初の分の区切りまで「停止中」に見えないように）
+    let started_kv = [
+        ("daemon.pid", std::process::id().to_string()),
+        ("daemon.version", VERSION.to_string()),
+        ("daemon.started", (now as i64).to_string()),
+    ];
+    if let Err(e) = d.store.flush(&FlushBatch { now: now as i64, kv: &started_kv, ..Default::default() }) {
+        log::warn!("起動時の書き込みに失敗: {e}");
+    }
 
     let mut last_awake = clock.awake();
     let mut last_total = clock.total();

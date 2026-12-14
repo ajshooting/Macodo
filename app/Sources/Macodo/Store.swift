@@ -66,6 +66,7 @@ final class DataStore {
     var daemonPid: Int32?
     var daemonAlive = false
     var daemonVersion: String?
+    var daemonStarted: Date?
     var dbBytes: Int64 = 0
     var longestUptime: TimeInterval?
     var keyboardLayout = "JIS"
@@ -78,10 +79,13 @@ final class DataStore {
     /// 自己修復をしたときの知らせ（画面に出す）
     var notice: String?
 
-    /// 記録が止まっているか（最終書き込みから 3 分以上たち、デーモンも動いていない）
+    /// 記録が止まっているか（書き込み間隔 + 2 分 以上、新しい書き込みが無い）
     var recordingStalled: Bool {
         guard let f = lastFlush else { return false }
-        return !daemonAlive && Date().timeIntervalSince(f) > 180
+        // 書き込み間隔（既定 1 分）+ 2 分 以上書いていなければ止まっている（起動直後は除く）
+        let limit = Double(max(1, configInt(["flush_every_minutes"], default: 1)) * 60 + 120)
+        let since = daemonStarted.map { Date().timeIntervalSince($0) } ?? .infinity
+        return Date().timeIntervalSince(f) > limit && (!daemonAlive || since > limit)
     }
 
     private func open() throws -> Database {
@@ -133,6 +137,7 @@ final class DataStore {
             lastFlush = kv["daemon.last_flush"].flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
             daemonPid = kv["daemon.pid"].flatMap(Int32.init)
             daemonVersion = kv["daemon.version"]
+            daemonStarted = kv["daemon.started"].flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
             daemonAlive = daemonPid.map { kill($0, 0) == 0 } ?? false
             longestUptime = try db.query("SELECT MAX(last_seen - boot_ts) FROM boot_session").first?.first?.double
             if let l = try db.query("SELECT detail FROM event WHERE kind = 'keyboard_layout' ORDER BY ts DESC LIMIT 1").first?.first?.string {
@@ -163,7 +168,9 @@ final class DataStore {
     /// アプリ側で許可が見えたのにデーモンがまだ「権限なし」なら起動し直す（多くても 1 分に 1 回）。
     @discardableResult
     func autoRestartIfPermissionGranted() -> Bool {
-        guard collectors.first(where: { $0.id == "keyboard" })?.state == "permission",
+        // 状態は今のデーモンが最初に書き込んだ後でないと古い可能性がある（起動し直した直後など）
+        guard daemonAlive, let started = daemonStarted, let flushed = lastFlush, flushed > started,
+              collectors.first(where: { $0.id == "keyboard" })?.state == "permission",
               isEnabled("keyboard") || isEnabled("shortcuts"),
               Date().timeIntervalSince(lastAutoRestart) > 60,
               Agent.state == .enabled,

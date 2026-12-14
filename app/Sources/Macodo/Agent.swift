@@ -42,8 +42,27 @@ enum Agent {
     /// 登録し直す（署名が変わって起動制約に合わなくなったデーモンを、新しい署名で起動できるようにする）。
     static func reregister() throws {
         try? service.unregister()
-        Thread.sleep(forTimeInterval: 1)
+        // launchd からジョブが消えるのを待ってから登録する（残っていると古い起動制約が引き継がれることがある）
+        for _ in 0..<20 where jobExists() {
+            Thread.sleep(forTimeInterval: 0.5)
+        }
         try service.register()
+    }
+
+    /// launchd にジョブがあるか（`launchctl print gui/<uid>/app.macodo.agent`）
+    static func jobExists() -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = ["print", "gui/\(getuid())/\(label)"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     static func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
