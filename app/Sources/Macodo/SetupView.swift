@@ -1,4 +1,3 @@
-import CoreGraphics
 import SwiftUI
 
 /// 初回起動時の案内（置き場所 → 自動起動 → 入力監視）。設定画面からも開ける。
@@ -8,7 +7,6 @@ struct SetupView: View {
     @AppStorage("setup.completed") private var completed = false
     @State private var agentState = Agent.state
     @State private var message: String?
-    @State private var lastAutoRestart = Date.distantPast
     var showsDoneButton = true
 
     private var keyboardState: String? { store.collectors.first { $0.id == "keyboard" }?.state }
@@ -92,20 +90,9 @@ struct SetupView: View {
             while !Task.isCancelled {
                 agentState = Agent.state
                 store.refresh()
-                autoRestartIfPermissionGranted()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-    }
-
-    /// デーモンとアプリは同じ「Macodo」の入力監視の許可を使う。アプリ側で許可が見えたのに
-    /// デーモンがまだ「権限なし」なら、起動し直して許可を読み直させる（多くても 1 分に 1 回）。
-    private func autoRestartIfPermissionGranted() {
-        guard inputWanted, keyboardState == "permission", agentState == .enabled,
-              Date().timeIntervalSince(lastAutoRestart) > 60, CGPreflightListenEventAccess()
-        else { return }
-        lastAutoRestart = Date()
-        if Agent.restartDaemon() { message = "入力監視の許可を確認したので、記録を起動し直しました。" }
     }
 
     @ViewBuilder

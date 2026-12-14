@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -72,6 +73,16 @@ final class DataStore {
     var refreshedAt: Date?
 
     private var db: Database?
+    private var lastAutoRestart = Date.distantPast
+    private var lastSelfHeal = Date.distantPast
+    /// 自己修復をしたときの知らせ（画面に出す）
+    var notice: String?
+
+    /// 記録が止まっているか（最終書き込みから 3 分以上たち、デーモンも動いていない）
+    var recordingStalled: Bool {
+        guard let f = lastFlush else { return false }
+        return !daemonAlive && Date().timeIntervalSince(f) > 180
+    }
 
     private func open() throws -> Database {
         if let db { return db }
@@ -131,6 +142,8 @@ final class DataStore {
                 EventRow(date: Date(timeIntervalSince1970: r[0].double ?? 0), kind: r[1].string ?? "", detail: r[2].string)
             }
             error = nil
+            autoRestartIfPermissionGranted()
+            selfHealIfStalled()
         } catch {
             self.error = error.localizedDescription
             db = nil
@@ -144,6 +157,35 @@ final class DataStore {
             if let k = r[0].string, let v = r[1].double { out[k] = v }
         }
         return out
+    }
+
+    /// デーモンとアプリは同じ「Macodo」の入力監視の許可を使う。許可は起動時に読まれるので、
+    /// アプリ側で許可が見えたのにデーモンがまだ「権限なし」なら起動し直す（多くても 1 分に 1 回）。
+    @discardableResult
+    func autoRestartIfPermissionGranted() -> Bool {
+        guard collectors.first(where: { $0.id == "keyboard" })?.state == "permission",
+              isEnabled("keyboard") || isEnabled("shortcuts"),
+              Date().timeIntervalSince(lastAutoRestart) > 60,
+              Agent.state == .enabled,
+              CGPreflightListenEventAccess()
+        else { return false }
+        lastAutoRestart = Date()
+        return Agent.restartDaemon()
+    }
+
+    /// 自動起動は有効なのに記録が止まっていたら、登録し直して起動させる（多くても 10 分に 1 回）。
+    /// 例: アプリの署名が変わり、登録時の起動制約に合わなくなったとき（OS_REASON_CODESIGNING）。
+    func selfHealIfStalled() {
+        guard recordingStalled, Agent.state == .enabled, Agent.isInApplications,
+              Date().timeIntervalSince(lastSelfHeal) > 600
+        else { return }
+        lastSelfHeal = Date()
+        do {
+            try Agent.reregister()
+            notice = "記録が止まっていたので、自動起動を登録し直しました。"
+        } catch {
+            notice = "記録が止まっています。設定の「常駐と許可」から自動起動を有効にし直してください（\(error.localizedDescription)）"
+        }
     }
 
     // MARK: - ディメンション（ランキング）

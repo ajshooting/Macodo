@@ -12,7 +12,7 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Circle().fill(store.daemonAlive ? Color.green : Color.red).frame(width: 9, height: 9)
-                Text(store.daemonAlive ? "記録中" : "デーモン停止中").font(.headline)
+                Text(store.daemonAlive ? "記録中" : (store.recordingStalled ? "記録が止まっています" : "デーモン停止中")).font(.headline)
                 Spacer()
                 if let f = store.lastFlush {
                     Text("最終書き込み \(Fmt.ago(f))").font(.caption).foregroundStyle(.secondary)

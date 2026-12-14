@@ -20,7 +20,7 @@ if [[ ! -f "$BIN" ]]; then
 fi
 
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
-  codesign --force --options runtime --identifier "$IDENTIFIER" --sign "$IDENTITY" "$BIN"
+  codesign --force --identifier "$IDENTIFIER" --sign "$IDENTITY" "$BIN"
   echo "署名しました: $IDENTITY"
 else
   echo "証明書 \"$IDENTITY\" が見つからないので ad-hoc で署名します（入力監視の許可はビルドのたびに外れます）" >&2

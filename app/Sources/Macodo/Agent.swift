@@ -39,6 +39,13 @@ enum Agent {
 
     static func unregister() throws { try service.unregister() }
 
+    /// 登録し直す（署名が変わって起動制約に合わなくなったデーモンを、新しい署名で起動できるようにする）。
+    static func reregister() throws {
+        try? service.unregister()
+        Thread.sleep(forTimeInterval: 1)
+        try service.register()
+    }
+
     static func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     static func openInputMonitoringSettings() {

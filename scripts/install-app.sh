@@ -25,7 +25,12 @@ fi
 ditto "$SRC" "$DEST"
 echo "==> $DEST"
 
+# 自動起動が登録済みなら、登録し直す。
+# SMAppService は登録時の署名で「起動してよいデーモン」を決める（Launch Constraint）ので、
+# 署名やバイナリが変わったまま kickstart すると OS_REASON_CODESIGNING で起動できなくなる。
 if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
-  launchctl kickstart -k "gui/$(id -u)/$LABEL"
-  echo "==> デーモンを新しいバイナリで起動し直しました"
+  "$DEST/Contents/MacOS/Macodo" --unregister-agent
+  sleep 1
+  "$DEST/Contents/MacOS/Macodo" --register-agent
+  echo "==> 自動起動を登録し直し、新しいデーモンで記録を再開しました"
 fi

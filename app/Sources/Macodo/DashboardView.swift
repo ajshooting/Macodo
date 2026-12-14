@@ -40,6 +40,19 @@ struct DashboardView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
             VStack(spacing: 0) {
+                if store.recordingStalled || store.notice != nil {
+                    HStack {
+                        Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+                        Text(store.notice ?? "記録が止まっています（最終書き込み \(store.lastFlush.map(Fmt.ago) ?? "—")）。")
+                        Spacer()
+                        Button("記録を起動し直す") {
+                            try? Agent.reregister()
+                            store.refresh()
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.red.opacity(0.12))
+                }
                 if agentState != .enabled {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)

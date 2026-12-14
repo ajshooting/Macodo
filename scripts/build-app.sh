@@ -67,7 +67,7 @@ plutil -lint "$APP/Contents/Library/LaunchAgents/app.macodo.agent.plist" >/dev/n
 
 echo "==> sign"
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
-  SIGN=(--sign "$IDENTITY" --options runtime)
+  SIGN=(--sign "$IDENTITY")
 else
   echo "   証明書 \"$IDENTITY\" が無いので ad-hoc で署名します" >&2
   SIGN=(--sign -)
