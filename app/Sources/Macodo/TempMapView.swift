@@ -331,8 +331,11 @@ final class TempScene {
     }
 
     func setLidAngle(_ deg: Double) {
-        // 閉じた状態（0°）からヒンジまわりに起こす
+        // 閉じた状態（0°）からヒンジまわりに起こす（リアルタイム連動時に遅延しないようアニメーション無効）
+        SCNTransaction.begin()
+        SCNTransaction.animationDuration = 0
         lid.eulerAngles.x = -CGFloat(max(0, min(180, deg)) * .pi / 180)
+        SCNTransaction.commit()
     }
 
     func update(values: [String: Double], selected: String?) {
@@ -399,6 +402,7 @@ struct TempMapView: View {
     @State private var mode: TempMode = .now
     @State private var selected: String?
     @State private var tempScene: TempScene?
+    @State private var liveLidAngle: Double?
 
     private func values() -> [String: Double] {
         Dictionary(uniqueKeysWithValues: store.sensors.map { s in
@@ -408,10 +412,11 @@ struct TempMapView: View {
 
     private func rebuildIfNeeded() {
         let keys = Set(store.sensors.map(\.key))
+        let angle = liveLidAngle ?? store.latest["lid.angle_deg"] ?? 110
         if tempScene == nil || tempScene?.keys != keys, !keys.isEmpty {
-            tempScene = TempScene(sensors: store.sensors, lidAngle: store.latest["lid.angle_deg"] ?? 110)
-        } else if let a = store.latest["lid.angle_deg"] {
-            tempScene?.setLidAngle(a)
+            tempScene = TempScene(sensors: store.sensors, lidAngle: angle)
+        } else {
+            tempScene?.setLidAngle(angle)
         }
         tempScene?.update(values: values(), selected: selected)
     }
@@ -454,6 +459,17 @@ struct TempMapView: View {
         .onChange(of: store.refreshedAt) { rebuildIfNeeded() }
         .onChange(of: mode) { rebuildIfNeeded() }
         .onChange(of: selected) { rebuildIfNeeded() }
+        .task {
+            guard let reader = LidAngleReader() else { return }
+            defer { reader.close() }
+            while !Task.isCancelled {
+                if let a = reader.read() {
+                    liveLidAngle = a
+                    tempScene?.setLidAngle(a)
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
     }
 }
 

@@ -65,6 +65,8 @@ enum Snapshot {
         } else {
             print("no sensors yet")
         }
+        let liveScene = LiveAttitudeScene(lidAngle: s.latest["lid.angle_deg"] ?? 110)
+        save(liveScene.snapshot(size: CGSize(width: 1200, height: 800)), "live3d")
         exit(0)
     }
 }

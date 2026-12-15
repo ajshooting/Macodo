@@ -3,6 +3,7 @@ import SwiftUI
 /// フタの角度: 今の角度（横から見た MacBook）と、10° ごとの使用時間の分布（扇形）。
 struct LidAngleView: View {
     @Environment(DataStore.self) private var store
+    @State private var liveAngle: Double?
 
     var body: some View {
         // "000"〜"180" の区間ごとの秒数
@@ -13,7 +14,7 @@ struct LidAngleView: View {
         let total = buckets.values.reduce(0, +)
         let mean = total > 0 ? buckets.reduce(0.0) { $0 + (Double($1.key) + 5) * $1.value } / total : nil
         let favorite = buckets.max { $0.value < $1.value }?.key
-        let current = store.latest["lid.angle_deg"]
+        let current = liveAngle ?? store.latest["lid.angle_deg"]
 
         return VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .top, spacing: 40) {
@@ -41,6 +42,14 @@ struct LidAngleView: View {
                 StatCard(title: "フタを開けた回数", value: Fmt.count(store.lifetime["lid.open_count"] ?? 0) + " 回", icon: "laptopcomputer")
                 StatCard(title: "閉じたまま稼働", value: Fmt.duration(store.lifetime["lid.closed_awake_s"] ?? 0), icon: "laptopcomputer.slash")
                 StatCard(title: "平均の角度", value: mean.map { String(format: "%.0f°", $0) } ?? "—", icon: "angle")
+            }
+        }
+        .task {
+            guard let reader = LidAngleReader() else { return }
+            defer { reader.close() }
+            while !Task.isCancelled {
+                if let a = reader.read() { liveAngle = a }
+                try? await Task.sleep(for: .milliseconds(40))
             }
         }
     }

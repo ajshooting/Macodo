@@ -9,6 +9,7 @@ enum Page: String, CaseIterable, Identifiable {
     case devices = "アプリ・デバイス"
     case lid = "フタの角度"
     case temps = "温度マップ"
+    case live = "ライブセンサー"
     case health = "バッテリー・SSD"
     case events = "イベント"
     case settings = "設定"
@@ -22,6 +23,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .rhythm: return "calendar.day.timeline.left"
         case .lid: return "laptopcomputer"
         case .temps: return "thermometer.variable.and.figure"
+        case .live: return "gyroscope"
         case .keyboard: return "keyboard"
         case .devices: return "macwindow.on.rectangle"
         case .health: return "battery.75percent"
@@ -83,6 +85,7 @@ struct DashboardView: View {
                         case .rhythm: RhythmView()
                         case .lid: LidAngleView()
                         case .temps: TempMapView()
+                        case .live: LiveSensorView()
                         case .keyboard: KeyboardView()
                         case .devices: DevicesView()
                         case .health: HealthView()
