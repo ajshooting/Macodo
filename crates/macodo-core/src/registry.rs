@@ -352,6 +352,8 @@ pub const METRICS: &[MetricDef] = &[
     counter("input.keystrokes", "keyboard", "count"),
     counter("input.modifier_presses", "keyboard", "count"),
     dim_counter("input.key.presses", "keyboard", "count", "keycode"),
+    // Fn なしで押した明るさ・音量・再生などのキー（keyDown ではなく NX_SYSDEFINED で届く）
+    dim_counter("input.media_key.presses", "keyboard", "count", "media_key"),
     dim_counter("input.app.keystrokes", "keyboard", "count", "app"),
     // --- shortcuts
     counter("input.shortcuts", "shortcuts", "count"),

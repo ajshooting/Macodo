@@ -63,6 +63,32 @@ enum Labels {
         96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9", 103: "F11", 109: "F10", 111: "F12", 117: "⌦",
         115: "Home", 116: "PgUp", 118: "F4", 119: "End", 120: "F2", 121: "PgDn", 122: "F1",
         123: "←", 124: "→", 125: "↓", 126: "↑", 93: "¥", 94: "_", 102: "英数", 104: "かな",
+        131: "Launchpad", 160: "Mission Control", 176: "音声入力", 177: "Spotlight", 178: "おやすみモード",
+    ]
+
+    /// 上段キーを Fn なしで押したときの機能（Apple のキーボード）。F キーとしてではなく、
+    /// 128 以上のキーコード（codes）や NX_SYSDEFINED のメディアキー（media）として届くので、
+    /// ヒートマップでは同じ物理キーとして F キーに足す。古い機種の F4（Launchpad）・F5/F6（キーボードの明るさ）も含める。
+    struct FKeyFunction {
+        let name: String
+        let symbol: String
+        let codes: [Int]
+        let media: [String]
+    }
+
+    static let fKeyFunctions: [Int: FKeyFunction] = [
+        122: FKeyFunction(name: "画面を暗く", symbol: "sun.min", codes: [], media: ["brightness_down"]),
+        120: FKeyFunction(name: "画面を明るく", symbol: "sun.max", codes: [], media: ["brightness_up"]),
+        99: FKeyFunction(name: "Mission Control", symbol: "rectangle.3.group", codes: [160], media: []),
+        118: FKeyFunction(name: "Spotlight", symbol: "magnifyingglass", codes: [177, 131], media: ["launch_panel"]),
+        96: FKeyFunction(name: "音声入力", symbol: "mic", codes: [176], media: ["illumination_down"]),
+        97: FKeyFunction(name: "おやすみモード", symbol: "moon", codes: [178], media: ["illumination_up"]),
+        98: FKeyFunction(name: "前へ", symbol: "backward", codes: [], media: ["rewind", "previous"]),
+        100: FKeyFunction(name: "再生・一時停止", symbol: "playpause", codes: [], media: ["play"]),
+        101: FKeyFunction(name: "次へ", symbol: "forward", codes: [], media: ["fast_forward", "next"]),
+        109: FKeyFunction(name: "消音", symbol: "speaker.slash", codes: [], media: ["mute"]),
+        103: FKeyFunction(name: "音量を下げる", symbol: "speaker.wave.1", codes: [], media: ["volume_down"]),
+        111: FKeyFunction(name: "音量を上げる", symbol: "speaker.wave.3", codes: [], media: ["volume_up"]),
     ]
 
     /// (キーコード, 幅) の行。ヒートマップの描画用。

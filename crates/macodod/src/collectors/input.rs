@@ -6,6 +6,9 @@
 //! - タップのコールバック（ホットパス）では Atomic の加算だけを行う。ロック待ち・I/O・確保はしない。
 //! - **キーの順序や文字は持たない。** 持つのはキーコード別の回数だけ。DB にはディメンション
 //!   （1 時間単位）としてしか書かない。オートリピートは数えない。
+//! - Fn なしで押した上段キーのうち、明るさ・音量・再生などは keyDown ではなく NX_SYSDEFINED で届くので、
+//!   キーの種類（NX_KEYTYPE）別に別のディメンションで数える。Mission Control や Spotlight などは
+//!   128 以上のキーコードの keyDown で届くので、キーコードは 0x7f で切らずにそのまま数える。
 //! - オフにした機能のイベントはコールバック内でも数えない（フラグで捨てる）。
 
 use std::collections::HashMap;
@@ -18,7 +21,65 @@ use super::{CResult, CollectError, Collector, MinuteCtx};
 use crate::sys::cgevent::{self, CGPoint, Display, EventTap};
 
 pub const MAX_APPS: usize = 512;
-const SHORTCUT_SLOTS: usize = 16 * 128;
+/// キーコードの数（CGKeyCode は 16 bit だが、実際に届くのは 0〜255）。
+const KEY_SLOTS: usize = 256;
+const SHORTCUT_SLOTS: usize = 16 * KEY_SLOTS;
+
+/// NX_SUBTYPE_AUX_CONTROL_BUTTONS（IOLLEvent.h）
+const NX_SUBTYPE_AUX_CONTROL_BUTTONS: i64 = 8;
+
+/// 数えるメディアキー（添字 = NX_KEYTYPE_*、ev_keymap.h）。名前は DB のディメンションの key なので変えない。
+/// Caps Lock（4）は flagsChanged で数えているので除く。電源（6）や矢印（8, 9）など、
+/// キーを押したことにならないもの・ほかのイベントと重なるものも除く。
+const MEDIA_KEYS: [Option<&str>; 24] = [
+    Some("volume_up"),          // 0 NX_KEYTYPE_SOUND_UP
+    Some("volume_down"),        // 1 NX_KEYTYPE_SOUND_DOWN
+    Some("brightness_up"),      // 2 NX_KEYTYPE_BRIGHTNESS_UP
+    Some("brightness_down"),    // 3 NX_KEYTYPE_BRIGHTNESS_DOWN
+    None,                       // 4 NX_KEYTYPE_CAPS_LOCK
+    None,                       // 5 NX_KEYTYPE_HELP
+    None,                       // 6 NX_POWER_KEY
+    Some("mute"),               // 7 NX_KEYTYPE_MUTE
+    None,                       // 8 NX_UP_ARROW_KEY
+    None,                       // 9 NX_DOWN_ARROW_KEY
+    None,                       // 10 NX_KEYTYPE_NUM_LOCK
+    Some("contrast_up"),        // 11 NX_KEYTYPE_CONTRAST_UP
+    Some("contrast_down"),      // 12 NX_KEYTYPE_CONTRAST_DOWN
+    Some("launch_panel"),       // 13 NX_KEYTYPE_LAUNCH_PANEL
+    Some("eject"),              // 14 NX_KEYTYPE_EJECT
+    Some("video_mirror"),       // 15 NX_KEYTYPE_VIDMIRROR
+    Some("play"),               // 16 NX_KEYTYPE_PLAY
+    Some("next"),               // 17 NX_KEYTYPE_NEXT
+    Some("previous"),           // 18 NX_KEYTYPE_PREVIOUS
+    Some("fast_forward"),       // 19 NX_KEYTYPE_FAST
+    Some("rewind"),             // 20 NX_KEYTYPE_REWIND
+    Some("illumination_up"),    // 21 NX_KEYTYPE_ILLUMINATION_UP
+    Some("illumination_down"),  // 22 NX_KEYTYPE_ILLUMINATION_DOWN
+    Some("illumination_toggle"), // 23 NX_KEYTYPE_ILLUMINATION_TOGGLE
+];
+
+/// メディアキーの名前（数えない種類なら None）。
+pub fn media_key_name(keytype: usize) -> Option<&'static str> {
+    MEDIA_KEYS.get(keytype).copied().flatten()
+}
+
+/// NX_SYSDEFINED の subtype と data1 を読み解く。`(キーの種類, 押した, リピート)`。
+/// data1 = (種類 << 16) | (状態 << 8) | リピート。状態は 0xA = 押した、0xB = 離した。
+pub fn decode_aux_key(subtype: i64, data1: i64) -> Option<(usize, bool, bool)> {
+    if subtype != NX_SUBTYPE_AUX_CONTROL_BUTTONS {
+        return None;
+    }
+    let keytype = ((data1 >> 16) & 0xffff) as usize;
+    let down = (data1 >> 8) & 0xff == 0xA;
+    let repeat = data1 & 1 != 0;
+    Some((keytype, down, repeat))
+}
+
+/// 数えるメディアキーを押した（リピートでない）ときだけ、その種類を返す。
+fn media_key_down(subtype: i64, data1: i64) -> Option<usize> {
+    let (t, down, repeat) = decode_aux_key(subtype, data1)?;
+    (down && !repeat && media_key_name(t).is_some()).then_some(t)
+}
 
 const MOD_CMD: u32 = 1;
 const MOD_CTRL: u32 = 2;
@@ -56,6 +117,8 @@ pub struct Shared {
     pub shortcuts_on: AtomicBool,
     pub mouse_on: AtomicBool,
     pub keys: Vec<AtomicU32>,
+    /// 添字 = NX_KEYTYPE_*
+    pub media_keys: Vec<AtomicU32>,
     pub keystrokes: AtomicU64,
     pub modifier_presses: AtomicU64,
     pub shortcuts: Vec<AtomicU32>,
@@ -85,7 +148,8 @@ impl Shared {
             keyboard_on: AtomicBool::new(false),
             shortcuts_on: AtomicBool::new(false),
             mouse_on: AtomicBool::new(false),
-            keys: atomics32(256),
+            keys: atomics32(KEY_SLOTS),
+            media_keys: atomics32(MEDIA_KEYS.len()),
             keystrokes: AtomicU64::new(0),
             modifier_presses: AtomicU64::new(0),
             shortcuts: atomics32(SHORTCUT_SLOTS),
@@ -194,7 +258,7 @@ impl InputHub {
 }
 
 fn key_mask() -> u64 {
-    cgevent::mask(&[cgevent::EV_KEY_DOWN, cgevent::EV_FLAGS_CHANGED])
+    cgevent::mask(&[cgevent::EV_KEY_DOWN, cgevent::EV_FLAGS_CHANGED, cgevent::EV_SYSTEM_DEFINED])
 }
 
 fn mouse_mask() -> u64 {
@@ -245,26 +309,33 @@ fn modifier_pressed(keycode: i64, flags: u64) -> bool {
     flags & bit != 0
 }
 
+/// 総打鍵数と、前面アプリ別の打鍵数を 1 つ進める。
+fn count_stroke(sh: &Shared) {
+    sh.keystrokes.fetch_add(1, Relaxed);
+    let slot = sh.current_app.load(Relaxed) as usize;
+    if slot < MAX_APPS {
+        sh.app_keys[slot].fetch_add(1, Relaxed);
+    }
+}
+
 fn key_handler(sh: Arc<Shared>) -> cgevent::Handler {
     Box::new(move |etype, ev| match etype {
         cgevent::EV_KEY_DOWN => {
             if cgevent::integer_field(ev, cgevent::FIELD_KEY_AUTOREPEAT) != 0 {
                 return;
             }
-            let kc = (cgevent::integer_field(ev, cgevent::FIELD_KEYCODE) as usize) & 0x7f;
+            let kc = cgevent::integer_field(ev, cgevent::FIELD_KEYCODE) as usize;
             let fl = cgevent::flags(ev);
             if sh.keyboard_on.load(Relaxed) {
-                sh.keys[kc].fetch_add(1, Relaxed);
-                sh.keystrokes.fetch_add(1, Relaxed);
-                let slot = sh.current_app.load(Relaxed) as usize;
-                if slot < MAX_APPS {
-                    sh.app_keys[slot].fetch_add(1, Relaxed);
+                if let Some(a) = sh.keys.get(kc) {
+                    a.fetch_add(1, Relaxed);
                 }
+                count_stroke(&sh);
             }
-            if sh.shortcuts_on.load(Relaxed) {
+            if sh.shortcuts_on.load(Relaxed) && kc < KEY_SLOTS {
                 let m = mods(fl);
                 if m & (MOD_CMD | MOD_CTRL | MOD_OPT) != 0 {
-                    sh.shortcuts[((m as usize) << 7) | kc].fetch_add(1, Relaxed);
+                    sh.shortcuts[((m as usize) << 8) | kc].fetch_add(1, Relaxed);
                 }
                 // Cmd+C / X / V（Control 併用は別の意味なので除く）。キーコードは物理位置（ANSI の C/X/V）
                 if m & MOD_CMD != 0 && m & MOD_CTRL == 0 {
@@ -284,6 +355,20 @@ fn key_handler(sh: Arc<Shared>) -> cgevent::Handler {
                     sh.keys[(kc as usize) & 0x7f].fetch_add(1, Relaxed);
                     sh.modifier_presses.fetch_add(1, Relaxed);
                 }
+            }
+        }
+        cgevent::EV_SYSTEM_DEFINED => {
+            if !sh.keyboard_on.load(Relaxed) {
+                return;
+            }
+            // マウスのボタン（subtype 7）などもここに来るので、subtype を先に見る
+            let st = cgevent::integer_field(ev, cgevent::FIELD_SYSDEF_SUBTYPE);
+            if st != NX_SUBTYPE_AUX_CONTROL_BUTTONS {
+                return;
+            }
+            if let Some(t) = media_key_down(st, cgevent::integer_field(ev, cgevent::FIELD_SYSDEF_DATA1)) {
+                sh.media_keys[t].fetch_add(1, Relaxed);
+                count_stroke(&sh);
             }
         }
         _ => {}
@@ -405,7 +490,7 @@ impl Collector for Keyboard {
 
     fn start(&mut self) -> CResult {
         let sh = &self.hub.shared;
-        for k in &sh.keys {
+        for k in sh.keys.iter().chain(sh.media_keys.iter()) {
             k.store(0, Relaxed);
         }
         for k in &sh.app_keys {
@@ -425,6 +510,13 @@ impl Collector for Keyboard {
             if n > 0 {
                 rec.dim("input.key.presses", &kc.to_string(), n as f64);
             }
+        }
+        for (t, a) in sh.media_keys.iter().enumerate() {
+            let n = a.swap(0, Relaxed);
+            if n > 0
+                && let Some(name) = media_key_name(t) {
+                    rec.dim("input.media_key.presses", name, n as f64);
+                }
         }
         let table = sh.apps.lock().map_err(|_| CollectError::Failed("apps lock".into()))?;
         for (slot, a) in sh.app_keys.iter().enumerate() {
@@ -485,7 +577,7 @@ impl Collector for Shortcuts {
             let n = a.swap(0, Relaxed);
             if n > 0 {
                 total += n as u64;
-                let key = format!("{}:{}", mod_label((i >> 7) as u32), i & 0x7f);
+                let key = format!("{}:{}", mod_label((i >> 8) as u32), i & 0xff);
                 rec.dim("input.shortcut.presses", &key, n as f64);
             }
         }
@@ -563,7 +655,25 @@ mod tests {
     #[test]
     fn mod_labels_and_slots() {
         assert_eq!(mod_label(MOD_CMD | MOD_SHIFT), "shift+cmd");
-        assert_eq!(((MOD_CMD | MOD_SHIFT | MOD_OPT | MOD_CTRL) as usize) << 7 | 127, SHORTCUT_SLOTS - 1);
+        assert_eq!(((MOD_CMD | MOD_SHIFT | MOD_OPT | MOD_CTRL) as usize) << 8 | (KEY_SLOTS - 1), SHORTCUT_SLOTS - 1);
+    }
+
+    #[test]
+    fn media_keys() {
+        // 音量を上げる: 押した → 数える
+        assert_eq!(media_key_down(8, 0x0000_0a00), Some(0));
+        // 明るさを下げる
+        assert_eq!(media_key_down(8, 0x0003_0a00), Some(3));
+        assert_eq!(media_key_name(3), Some("brightness_down"));
+        // 離した・リピートは数えない
+        assert_eq!(media_key_down(8, 0x0000_0b00), None);
+        assert_eq!(media_key_down(8, 0x0000_0a01), None);
+        // Caps Lock は flagsChanged で数えているので数えない
+        assert_eq!(media_key_down(8, 0x0004_0a00), None);
+        // マウスのボタン（subtype 7）や範囲外の種類は数えない
+        assert_eq!(media_key_down(7, 0x0000_0a00), None);
+        assert_eq!(media_key_down(8, 0x0063_0a00), None);
+        assert_eq!(decode_aux_key(8, 0x0010_0b01), Some((16, false, true)));
     }
 
     #[test]

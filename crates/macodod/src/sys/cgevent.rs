@@ -77,6 +77,8 @@ pub const EV_LEFT_DRAGGED: u32 = 6;
 pub const EV_RIGHT_DRAGGED: u32 = 7;
 pub const EV_KEY_DOWN: u32 = 10;
 pub const EV_FLAGS_CHANGED: u32 = 12;
+/// NX_SYSDEFINED。Fn なしで押した明るさ・音量・再生などのキーは keyDown ではなくこれで届く。
+pub const EV_SYSTEM_DEFINED: u32 = 14;
 pub const EV_SCROLL: u32 = 22;
 pub const EV_OTHER_DOWN: u32 = 25;
 pub const EV_OTHER_DRAGGED: u32 = 27;
@@ -89,6 +91,10 @@ pub const FIELD_KEYCODE: u32 = 9;
 pub const FIELD_SCROLL_POINT_DELTA_Y: u32 = 96;
 pub const FIELD_SCROLL_POINT_DELTA_X: u32 = 97;
 pub const FIELD_SCROLL_MOMENTUM_PHASE: u32 = 123;
+// NX_SYSDEFINED の subtype と data1（NSEvent の subtype / data1）。CGEventField には無い非公開の番号。
+// NSEvent から作った CGEvent で確かめた（docs/PLATFORM-NOTES.md）。
+pub const FIELD_SYSDEF_SUBTYPE: u32 = 99;
+pub const FIELD_SYSDEF_DATA1: u32 = 149;
 
 pub const FLAG_SHIFT: u64 = 0x0002_0000;
 pub const FLAG_CONTROL: u64 = 0x0004_0000;

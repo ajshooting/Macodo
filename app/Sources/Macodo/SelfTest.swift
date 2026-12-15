@@ -23,7 +23,7 @@ enum SelfTest {
         for (k, p) in [("energy.system_w", Period.today), ("input.keystrokes", .week), ("battery.raw_max_mah", .all)] {
             print("  series \(k) [\(p.rawValue)]: \(s.series(k, p).count) points")
         }
-        print("  dims apps: \(s.dims("apps.app.active_s").count)  keys: \(s.dims("input.key.presses").count)  layout: \(s.keyboardLayout)")
+        print("  dims apps: \(s.dims("apps.app.active_s").count)  keys: \(s.dims("input.key.presses").count)  media keys: \(s.dims("input.media_key.presses").count)  layout: \(s.keyboardLayout)")
         print("  config: sample=\(s.configInt(["sample_interval_secs"], default: 5))s flush=\(s.configInt(["flush_every_minutes"], default: 1))min")
         print("OK")
         exit(0)
@@ -57,6 +57,7 @@ enum Snapshot {
         render(RhythmView(), "rhythm")
         render(LidAngleView(), "lid")
         render(DevicesView(), "devices")
+        render(KeyboardView(), "keyboard")
         if !s.sensors.isEmpty {
             let scene = TempScene(sensors: s.sensors, lidAngle: s.latest["lid.angle_deg"] ?? 110)
             scene.update(values: Dictionary(uniqueKeysWithValues: s.sensors.map { ($0.key, $0.last) }), selected: nil)
