@@ -9,59 +9,102 @@ enum TempMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// センサーの推定位置。Apple は位置を公開していないので、キー名から部品を推定し、
-/// MacBook Pro 14 インチの図式的な配置の上に置く（docs/PLATFORM-NOTES.md）。
-/// 座標の単位は cm。x: 左 → 右、y: 上、z: 奥（ヒンジ側）→ 手前。原点は本体の底面中央。
+/// センサーの推定位置と内部構造の図式モデル。
+/// 内部部品の配置は MacBook Pro 14 インチ（M3 / A2918）の分解写真・X 線（Notebookcheck / iFixit）と
+/// M3 ダイフロアプランに基づき、通常使用時の上から見た向きで配置している（docs/PLATFORM-NOTES.md）。
+/// 座標の単位は cm。x: 左（MagSafe/USB-C 側）→ 右（HDMI/SD 側）、y: 上、z: 奥（ヒンジ側）→ 手前。原点は本体の底面中央。
 enum SensorLayout {
     static let width: Float = 31.26
     static let depth: Float = 22.12
     static let height: Float = 1.55
     static let lidDepth: Float = 21.6
 
+    /// 温度計ではない校正基準値（IORegistry の PMU tcal / PMU2 tcal）
+    static let excludedKeys: Set<String> = ["TP0Z", "TR0Z"]
+
+    /// 古い DB 行が残っていても正しいグループで扱うための正規化（temps.rs の group() と同期）
+    static func effectiveGroup(key: String, fallback: String) -> String {
+        if key == "TVD0" { return "soc" }
+        if key.hasPrefix("TVS") { return "skin" }
+        if key == "Ts1P" || key == "TsOP" || key == "Ts0P" { return "palm" }
+        return fallback
+    }
+
     static let groupNames: [String: String] = [
         "cpu_p": "CPU 高性能コア", "cpu_e": "CPU 高効率コア", "gpu": "GPU", "soc": "SoC のその他",
-        "power": "電源回路", "ssd": "SSD", "wifi": "Wi‑Fi", "battery": "バッテリー", "palm": "パームレスト",
-        "display": "ディスプレイ", "air": "吸気・排気", "io": "ポート周り", "other": "その他",
+        "power": "電源回路", "ssd": "SSD", "wifi": "Wi‑Fi", "battery": "バッテリー",
+        "palm": "パームレスト", "skin": "筐体表面", "display": "ディスプレイ",
+        "air": "吸気・排気", "io": "ポート周り", "other": "その他",
     ]
-    static let groupOrder = ["cpu_p", "cpu_e", "gpu", "soc", "power", "ssd", "wifi", "battery", "palm", "display", "air", "io", "other"]
+    static let groupOrder = [
+        "cpu_p", "cpu_e", "gpu", "soc", "power", "ssd", "wifi",
+        "battery", "palm", "skin", "display", "air", "io", "other",
+    ]
 
     struct Region {
         let x0: Float, x1: Float, z0: Float, z1: Float, y: Float
     }
 
+    /// M3 ダイ（中央 x=-2.75..0.25, z=-5.4..-2.2）と周辺部品の配置領域。
+    /// M3 ダイ内はフロアプランに合わせ、奥側=GPU、手前左=CPU 高性能コア、手前右=高効率コア・SoC に分割。
     static let regions: [String: Region] = [
-        "cpu_p": Region(x0: -2.3, x1: -0.25, z0: -8.6, z1: -5.6, y: 0.95),
-        "cpu_e": Region(x0: -0.1, x1: 0.7, z0: -8.6, z1: -7.25, y: 0.95),
-        "soc": Region(x0: -0.1, x1: 0.7, z0: -7.05, z1: -5.6, y: 0.95),
-        "gpu": Region(x0: 0.85, x1: 1.75, z0: -8.6, z1: -5.6, y: 0.95),
-        "ssd": Region(x0: 2.6, x1: 4.6, z0: -8.4, z1: -6.6, y: 0.8),
-        "power": Region(x0: -7.2, x1: -2.8, z0: -10.2, z1: -4.4, y: 0.8),
-        "wifi": Region(x0: 5.4, x1: 6.8, z0: -9.9, z1: -9.0, y: 0.8),
-        "air": Region(x0: -9, x1: 9, z0: -10.85, z1: -10.85, y: 1.0),
-        "io": Region(x0: -15.2, x1: -15.2, z0: -7, z1: -1, y: 0.8),
-        "battery": Region(x0: -3, x1: 3, z0: 8.4, z1: 9.6, y: 0.7),
-        "palm": Region(x0: -9.5, x1: 9.5, z0: 7.5, z1: 7.5, y: 1.62),
-        "other": Region(x0: 2, x1: 5, z0: -5, z1: -3.8, y: 0.8),
+        "gpu": Region(x0: -2.65, x1: 0.15, z0: -5.30, z1: -4.15, y: 0.98),
+        "cpu_p": Region(x0: -2.65, x1: -0.90, z0: -3.95, z1: -2.30, y: 0.98),
+        "cpu_e": Region(x0: -0.75, x1: 0.15, z0: -3.95, z1: -3.25, y: 0.98),
+        "soc": Region(x0: -0.75, x1: 0.15, z0: -3.10, z1: -2.30, y: 0.98),
+        // 電源回路はメイン PMU（SoC 左側）とサブ PMU / VRM（SoC 手前右側）に分けて配置する
+        "power_main": Region(x0: -5.85, x1: -3.45, z0: -3.05, z1: 0.45, y: 0.85),
+        "power_aux": Region(x0: 0.60, x1: 6.20, z0: -1.25, z1: 0.90, y: 0.85),
+        "power": Region(x0: -5.85, x1: -3.45, z0: -3.05, z1: 0.45, y: 0.85),
+        "ssd": Region(x0: 6.60, x1: 8.80, z0: -6.70, z1: -5.40, y: 0.86),
+        "wifi": Region(x0: 2.80, x1: 4.40, z0: -7.60, z1: -6.40, y: 0.86),
+        "air": Region(x0: -11.5, x1: 11.5, z0: -10.4, z1: -10.4, y: 1.05),
+        "io": Region(x0: -14.2, x1: -14.2, z0: -7.5, z1: -2.5, y: 0.86),
+        "battery": Region(x0: -0.4, x1: 0.4, z0: 3.0, z1: 7.4, y: 0.78),
+        "palm": Region(x0: -10.5, x1: 10.5, z0: 6.4, z1: 6.4, y: 1.62),
+        "skin": Region(x0: -4.5, x1: 4.5, z0: -1.0, z1: 0.6, y: 1.60),
+        "other": Region(x0: 7.2, x1: 11.2, z0: -3.8, z1: -1.6, y: 0.85),
     ]
 
-    /// 意味がほぼ確かなキーの固定位置
+    /// 意味・実測分布がはっきりしているキーの固定位置
     static let fixed: [String: SCNVector3] = [
-        "TB0T": SCNVector3(-9.5, 0.75, 5.2), "TB1T": SCNVector3(0, 0.75, 4.6), "TB2T": SCNVector3(9.5, 0.75, 5.2),
-        "Ts1P": SCNVector3(-9.5, 1.62, 7.5), "TsOP": SCNVector3(9.5, 1.62, 7.5),
-        "TCHP": SCNVector3(-15.2, 0.8, -6.5), "TIOP": SCNVector3(-15.2, 0.8, -2.0),
+        // バッテリー 6 セル（左 2・中央 2・右 2）+ 中央 BMU ガスゲージ
+        "TB0T": SCNVector3(-9.1, 0.72, 3.8), "TG0B": SCNVector3(-9.1, 0.72, 7.6),
+        "TB1T": SCNVector3(-2.75, 0.72, 5.3), "TG1B": SCNVector3(2.75, 0.72, 5.3),
+        "TB2T": SCNVector3(9.1, 0.72, 3.8), "TG2B": SCNVector3(9.1, 0.72, 7.6),
+        "TG0C": SCNVector3(0.0, 0.78, 3.2), "TG0H": SCNVector3(0.0, 0.78, 5.2), "TG0V": SCNVector3(0.0, 0.78, 7.2),
+        // パームレスト: Ts0P / TsOP = 左（暖かい側）、Ts1P = 右
+        "TsOP": SCNVector3(-10.5, 1.62, 6.4), "Ts0P": SCNVector3(-10.5, 1.62, 6.4),
+        "Ts1P": SCNVector3(10.5, 1.62, 6.4),
+        // 筐体表面の仮想温度（Virtual Skin）
+        "TVS0": SCNVector3(-4.5, 1.60, 0.6), "TVS1": SCNVector3(4.5, 1.60, -1.2), "TVSx": SCNVector3(0.0, 1.60, -0.4),
+        // SSD（右奥の NAND 2 チップ + 最大値）
+        "TH0a": SCNVector3(7.0, 0.86, -6.2), "TH0b": SCNVector3(8.4, 0.86, -6.2), "TH0x": SCNVector3(7.7, 0.86, -5.0),
+        // Wi-Fi / Bluetooth モジュール（右奥・アンテナ引き込み付近）
+        "TW0P": SCNVector3(3.6, 0.86, -7.0),
+        // 吸気・排気・外気: 左奥のファン排気側（TaLR / TaLW）、右奥の非排気側（TAOL / TVA0）
+        "TaLR": SCNVector3(-9.6, 1.05, -10.5), "TaLW": SCNVector3(-12.2, 1.05, -5.8),
+        "TAOL": SCNVector3(5.0, 1.05, -10.5), "TVA0": SCNVector3(11.0, 1.05, -10.5),
+        // ポート周り（左側面: MagSafe 3 / 充電 IC 寄り・USB-C I/O ボード）
+        "TCHP": SCNVector3(-14.2, 0.86, -7.8), "TIOP": SCNVector3(-14.2, 0.86, -3.5),
     ]
 
-    /// ディスプレイ上の位置（フタのローカル座標。x = 横、z = ヒンジからの距離）
+    /// ディスプレイ上の位置（フタのローカル座標。x = 左→右、z = ヒンジからの距離）
     static func displayPoint(_ key: String) -> (Float, Float)? {
         let named: [String: (Float, Float)] = [
-            "TDTC": (0, 20.2), "TDTP": (8, 20.2), "TDBP": (0, 1.6), "TDEL": (-14.6, 11), "TDER": (14.6, 11),
-            "TDeL": (-13, 3), "TDeR": (13, 3), "TDVx": (0, 11),
+            // 下端ヒンジ沿いの T-CON / バックライト駆動基板（TDTC / TDBP / TDTP）
+            "TDTC": (-3.5, 1.4), "TDBP": (0.0, 1.4), "TDTP": (3.5, 1.4),
+            // 左右エッジ（実測でも TDEL > TDER、TDeL > TDeR で左奥排気の影響を受ける）
+            "TDEL": (-14.6, 10.5), "TDER": (14.6, 10.5),
+            "TDeL": (-13.4, 3.6), "TDeR": (13.4, 3.6),
+            // 仮想最大値（実測は TD21 と一致。格子点 TD12 と重ならない下端中央寄りに配置）
+            "TDVx": (0.0, 3.6),
         ]
         if let p = named[key] { return p }
-        // TD + 行 + 列（3 行 × 5 列の格子。0 行目を上とみなす）
+        // TD + 行 + 列（3 行 × 5 列の格子。0 行目が上、0 列目が左）
         let c = Array(key)
         if c.count == 4, let r = c[2].wholeNumberValue, let col = c[3].wholeNumberValue, r < 3, col < 5 {
-            return (-12 + Float(col) * 6, 16.8 - Float(r) * 5.4)
+            return (-12 + Float(col) * 6, 17.6 - Float(r) * 5.4)
         }
         return nil
     }
@@ -71,7 +114,15 @@ enum SensorLayout {
         var out: [String: SCNVector3] = [:]
         var byGroup: [String: [String]] = [:]
         for (k, g) in keys where g != "display" {
-            if let f = fixed[k] { out[k] = f } else { byGroup[g, default: []].append(k) }
+            if let f = fixed[k] {
+                out[k] = f
+            } else if g == "power" {
+                // メイン PMU（TPD* / TPMP / TSCD）は SoC 左側、サブ PMU / VRM（TR* / TPSP / TMVR）は SoC 手前右側へ
+                let bucket = (k.hasPrefix("TR") || k == "TPSP" || k == "TMVR") ? "power_aux" : "power_main"
+                byGroup[bucket, default: []].append(k)
+            } else {
+                byGroup[g, default: []].append(k)
+            }
         }
         for (g, ks) in byGroup {
             let r = regions[g] ?? regions["other"]!
@@ -100,7 +151,7 @@ enum SensorLayout {
     }
 }
 
-/// SceneKit のシーン（MacBook の図式モデル + センサーの点）。
+/// SceneKit のシーン（MacBook Pro 14" M3 の内部構造モデル + センサーの点）。
 final class TempScene {
     let scene = SCNScene()
     let cameraNode = SCNNode()
@@ -125,27 +176,111 @@ final class TempScene {
             g.materials = [m]
             return SCNNode(geometry: g)
         }
+        func cyl(_ r: Float, _ h: Float, _ color: NSColor, alpha: CGFloat = 1) -> SCNNode {
+            let g = SCNCylinder(radius: CGFloat(r), height: CGFloat(h))
+            let m = SCNMaterial()
+            m.diffuse.contents = color
+            m.transparency = alpha
+            if alpha < 1 { m.writesToDepthBuffer = false }
+            g.materials = [m]
+            return SCNNode(geometry: g)
+        }
         func put(_ n: SCNNode, _ x: Float, _ y: Float, _ z: Float, parent: SCNNode? = nil) {
             n.position = SCNVector3(x, y, z)
             (parent ?? scene.rootNode).addChildNode(n)
         }
 
-        // 本体（半透明の外装）と中身
+        // 本体（半透明アルミ筐体）
         let shell = box(L.width, L.height, L.depth, NSColor(calibratedWhite: 0.8, alpha: 1), alpha: 0.12, chamfer: 0.5)
         shell.renderingOrder = 10
         put(shell, 0, L.height / 2, 0)
-        put(box(17, 0.12, 7.2, NSColor(calibratedRed: 0.1, green: 0.3, blue: 0.22, alpha: 1)), -0.5, 0.55, -7.3) // ロジックボード
-        put(box(4.4, 0.22, 3.4, NSColor(calibratedWhite: 0.22, alpha: 1)), -0.3, 0.72, -7.1) // SoC
-        put(box(2.4, 0.1, 2.2, NSColor(calibratedWhite: 0.35, alpha: 1)), 3.6, 0.66, -7.5) // SSD
-        for (x, w) in [(-9.5 as Float, 8.6 as Float), (0, 8.0), (9.5, 8.6)] { // バッテリーのセル
-            put(box(w, 0.55, 9.2, NSColor(calibratedRed: 0.3, green: 0.36, blue: 0.5, alpha: 1), alpha: 0.55), x, 0.4, 5.6)
+
+        // ロジックボード（A2918: 左側の 1 基ファンを避けて右奥まで広がる L 字形）
+        let pcbColor = NSColor(calibratedRed: 0.09, green: 0.25, blue: 0.19, alpha: 1)
+        put(box(19.0, 0.10, 10.6, pcbColor, chamfer: 0.02), 3.5, 0.46, -3.7)   // 中央〜右側
+        put(box(7.8, 0.10, 2.2, pcbColor, chamfer: 0.02), -9.7, 0.46, 0.5)     // ファン手前ウイング
+
+        // 冷却ファン 1 基（左奥。ブロワー筐体 + 羽根 + 銀色ハブ）
+        let fanRoot = SCNNode()
+        put(fanRoot, -9.6, 0.46, -3.8)
+        put(cyl(3.0, 0.56, NSColor(calibratedWhite: 0.26, alpha: 1), alpha: 0.88), 0, 0, 0, parent: fanRoot)
+        put(cyl(2.15, 0.60, NSColor(calibratedWhite: 0.14, alpha: 1)), 0, 0.01, 0, parent: fanRoot)
+        for i in 0..<4 {
+            let blade = box(4.0, 0.08, 0.20, NSColor(calibratedWhite: 0.38, alpha: 1), chamfer: 0.02)
+            blade.eulerAngles.y = CGFloat(i) * .pi / 4
+            put(blade, 0, 0.29, 0, parent: fanRoot)
         }
-        let fan = SCNNode(geometry: SCNCylinder(radius: 2.0, height: 0.6))
-        fan.geometry?.firstMaterial?.diffuse.contents = NSColor(calibratedWhite: 0.45, alpha: 1)
-        fan.geometry?.firstMaterial?.transparency = 0.7
-        put(fan, -10.5, 0.6, -7.6)
-        put(box(27.5, 0.08, 10.6, NSColor(calibratedWhite: 0.05, alpha: 1), alpha: 0.35), 0, L.height - 0.05, -5.2) // キーボード
-        put(box(13.6, 0.04, 8.6, NSColor(calibratedWhite: 0.7, alpha: 1), alpha: 0.35), 0, L.height + 0.01, 5.9) // トラックパッド
+        put(cyl(0.95, 0.66, NSColor(calibratedWhite: 0.72, alpha: 1)), 0, 0.02, 0, parent: fanRoot)
+
+        // ヒートシンクフィン（左奥ヒンジ沿いの排気口）
+        put(box(6.4, 0.52, 2.0, NSColor(calibratedWhite: 0.42, alpha: 1), chamfer: 0.06), -9.4, 0.46, -8.5)
+        for offset in stride(from: -2.8 as Float, through: 2.8, by: 0.56) {
+            put(box(0.08, 0.06, 1.85, NSColor(calibratedWhite: 0.64, alpha: 1), chamfer: 0.01), -9.4 + offset, 0.74, -8.5)
+        }
+
+        // 銅ヒートパイプ（中央 M3 SoC から左奥ヒートシンクへ S 字に接続）
+        let pipeColor = NSColor(calibratedRed: 0.68, green: 0.40, blue: 0.22, alpha: 1)
+        put(box(5.0, 0.10, 0.70, pipeColor, alpha: 0.72), -0.3, 0.84, -3.8)
+        let bridge = box(5.70, 0.10, 0.70, pipeColor, alpha: 0.72)
+        bridge.eulerAngles.y = CGFloat(atan2(-4.4 as Float, 3.6 as Float))
+        put(bridge, -4.5, 0.84, -6.0)
+        put(box(5.6, 0.10, 0.70, pipeColor, alpha: 0.72), -9.1, 0.84, -8.2)
+        put(cyl(0.35, 0.10, pipeColor, alpha: 0.72), -2.7, 0.84, -3.8)
+        put(cyl(0.35, 0.10, pipeColor, alpha: 0.72), -6.3, 0.84, -8.2)
+
+        // M3 パッケージ（中央: 基板 + SoC ダイ + 同パッケージ上の LPDDR5 ユニファイドメモリ 2 基）
+        put(box(5.4, 0.10, 3.8, NSColor(calibratedRed: 0.07, green: 0.34, blue: 0.29, alpha: 1)), -0.3, 0.58, -3.8) // パッケージ基板
+        put(box(3.0, 0.16, 3.2, NSColor(calibratedWhite: 0.28, alpha: 1)), -1.25, 0.70, -3.8) // M3 SoC ダイ
+        // ダイ内の区画ガイド（奥=GPU、手前左=CPU P コア、手前右=CPU E コア・SoC）
+        put(box(2.8, 0.03, 1.25, NSColor(calibratedRed: 0.22, green: 0.30, blue: 0.44, alpha: 1), chamfer: 0.01), -1.25, 0.79, -4.70)
+        put(box(1.75, 0.03, 1.65, NSColor(calibratedRed: 0.42, green: 0.24, blue: 0.24, alpha: 1), chamfer: 0.01), -1.78, 0.79, -3.12)
+        put(box(0.92, 0.03, 1.65, NSColor(calibratedRed: 0.22, green: 0.38, blue: 0.30, alpha: 1), chamfer: 0.01), -0.30, 0.79, -3.12)
+        // LPDDR5 ユニファイドメモリ ×2（M3 ダイの右隣に直結）
+        let memColor = NSColor(calibratedRed: 0.22, green: 0.42, blue: 0.74, alpha: 1)
+        put(box(1.6, 0.18, 1.45, memColor), 1.35, 0.71, -4.60)
+        put(box(1.6, 0.18, 1.45, memColor), 1.35, 0.71, -3.00)
+
+        // SSD（右奥の NAND フラッシュ 2 基）
+        let nandColor = NSColor(calibratedWhite: 0.62, alpha: 1)
+        put(box(1.15, 0.16, 1.35, nandColor), 7.0, 0.61, -6.2)
+        put(box(1.15, 0.16, 1.35, nandColor), 8.4, 0.61, -6.2)
+
+        // Wi-Fi / Bluetooth モジュール（右奥・アンテナ付近）
+        put(box(2.4, 0.16, 2.0, NSColor(calibratedWhite: 0.36, alpha: 1)), 3.6, 0.61, -7.0)
+
+        // PMU / VRM 電源エリア（SoC 左側シールド + SoC 手前右側インダクタ列）
+        let pmuColor = NSColor(calibratedWhite: 0.20, alpha: 1)
+        put(box(2.8, 0.14, 3.9, pmuColor), -4.65, 0.60, -1.3)
+        put(box(6.2, 0.13, 2.5, pmuColor), 3.4, 0.60, -0.2)
+
+        // バッテリー 6 セル（A2519: 左 2・中央トラックパッド下 2 + 中央 BMU・右 2）
+        let batColor = NSColor(calibratedRed: 0.26, green: 0.36, blue: 0.54, alpha: 1)
+        let cells: [(Float, Float, Float, Float)] = [
+            (-9.1, 3.8, 5.8, 3.4), (-9.1, 7.6, 5.8, 3.6),   // 左 2 セル
+            (-2.75, 5.3, 4.3, 5.8), (2.75, 5.3, 4.3, 5.8),  // 中央 2 セル
+            (9.1, 3.8, 5.8, 3.4), (9.1, 7.6, 5.8, 3.6),     // 右 2 セル
+        ]
+        for (x, z, w, d) in cells {
+            put(box(w, 0.52, d, batColor, alpha: 0.62, chamfer: 0.12), x, 0.36, z)
+        }
+        put(box(0.85, 0.24, 6.2, NSColor(calibratedWhite: 0.18, alpha: 1)), 0, 0.54, 5.2) // 中央 BMU 基板
+        put(box(4.4, 0.22, 0.65, NSColor(calibratedRed: 0.72, green: 0.44, blue: 0.24, alpha: 1)), 0, 0.30, 9.2) // Force Touch コイル
+
+        // 左右スピーカー（6 スピーカーシステム・手前両端）
+        let spkColor = NSColor(calibratedWhite: 0.19, alpha: 1)
+        put(box(2.2, 0.64, 5.2, spkColor, alpha: 0.80, chamfer: 0.12), -13.8, 0.42, 6.8)
+        put(box(2.2, 0.64, 5.2, spkColor, alpha: 0.80, chamfer: 0.12), 13.8, 0.42, 6.8)
+
+        // 左右ポートの目印（左: MagSafe 3 / USB-C ×2 / オーディオ、右: HDMI / SDXC）
+        let portColor = NSColor(calibratedWhite: 0.48, alpha: 1)
+        for (x, z, d) in [(-15.35 as Float, -7.8 as Float, 1.4 as Float), (-15.35, -5.4, 0.9), (-15.35, -3.8, 0.9),
+                          (-15.35, -1.8, 0.6), (15.35, -7.8, 1.5), (15.35, -4.8, 2.4)] {
+            put(box(0.55, 0.34, d, portColor, chamfer: 0.04), x, 0.55, z)
+        }
+
+        // キーボード・トラックパッド（天面ガイド）
+        put(box(27.2, 0.05, 10.4, NSColor(calibratedWhite: 0.05, alpha: 1), alpha: 0.24), 0, L.height - 0.04, -3.6)
+        put(box(13.0, 0.04, 8.0, NSColor(calibratedWhite: 0.72, alpha: 1), alpha: 0.25), 0, L.height + 0.01, 6.3)
 
         // フタ（ヒンジを軸に開く）。画面はフタのローカル -y 側
         put(lid, 0, L.height, -L.depth / 2)
@@ -153,12 +288,14 @@ final class TempScene {
         put(panel, 0, 0.275, L.lidDepth / 2, parent: lid)
         let screen = box(L.width - 1.2, 0.02, L.lidDepth - 1.6, NSColor(calibratedWhite: 0.03, alpha: 1))
         put(screen, 0, -0.02, L.lidDepth / 2 + 0.3, parent: lid)
+        // ディスプレイ下端の T-CON / バックライト駆動基板
+        put(box(22.0, 0.05, 1.1, NSColor(calibratedRed: 0.12, green: 0.28, blue: 0.22, alpha: 1), alpha: 0.85), 0, 0.02, 1.1, parent: lid)
         setLidAngle(lidAngle)
 
         // センサー
         let base = L.basePositions(sensors.map { ($0.key, $0.group) })
         for s in sensors {
-            let radius: CGFloat = ["cpu_p", "cpu_e", "gpu", "soc"].contains(s.group) ? 0.11 : (s.group == "power" ? 0.18 : 0.3)
+            let radius: CGFloat = ["cpu_p", "cpu_e", "gpu", "soc"].contains(s.group) ? 0.095 : (s.group == "power" ? 0.18 : 0.28)
             let sphere = SCNSphere(radius: radius)
             let m = SCNMaterial()
             m.lightingModel = .constant
@@ -308,7 +445,8 @@ struct TempMapView: View {
                     GroupList(sensors: store.sensors, mode: mode)
                         .frame(width: 250)
                 }
-                Text("ドラッグで回転、スクロールで拡大、点をクリックで詳細。位置は SMC のキー名から部品を推定した図式的な配置で、実際の位置とは異なります（Apple は位置を公開していません）。フタは記録した角度で開いています。")
+                HardwareLegend()
+                Text("ドラッグで回転、スクロールで拡大、点をクリックで詳細。ファン・ロジックボード・M3（CPU/GPU）・メモリ・SSD・6 セルバッテリーの配置は MacBook Pro 14\" M3（A2918）の分解写真に基づき、各温度センサーは SMC キー名と実測から部品位置を推定しています。フタは記録した角度で開いています。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -328,6 +466,29 @@ struct TempLegend: View {
                 .frame(width: 180, height: 10)
                 .clipShape(Capsule())
             Text("105℃").font(.caption)
+        }
+    }
+}
+
+struct HardwareLegend: View {
+    private let items: [(String, Color)] = [
+        ("M3 CPU/GPU", Color(red: 0.42, green: 0.28, blue: 0.32)),
+        ("ユニファイドメモリ ×2", Color(red: 0.22, green: 0.42, blue: 0.74)),
+        ("SSD (NAND ×2)", Color(white: 0.62)),
+        ("ファン・ヒートパイプ", Color(red: 0.68, green: 0.40, blue: 0.22)),
+        ("バッテリー (6セル)", Color(red: 0.26, green: 0.36, blue: 0.54)),
+        ("ロジックボード", Color(red: 0.12, green: 0.32, blue: 0.24)),
+        ("スピーカー", Color(white: 0.28)),
+    ]
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(items, id: \.0) { label, color in
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
+                    Text(label).font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }

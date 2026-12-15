@@ -27,7 +27,12 @@ pub struct Temps {
     since_last: f64,
 }
 
-/// キー名から部品を推定する（慣習的な命名による。順番に意味があるので注意）。
+/// 実測の温度計ではない校正基準値（IORegistry 上の `PMU tcal` / `PMU2 tcal` 等）は除外する。
+pub fn is_excluded(key: &str) -> bool {
+    matches!(key, "TP0Z" | "TR0Z")
+}
+
+/// キー名から部品を推定する（慣習的な命名と実測による。順番に意味があるので注意）。
 pub fn group(key: &str) -> &'static str {
     let p = |s: &str| key.starts_with(s);
     if p("Tp") || p("TCM") {
@@ -36,9 +41,9 @@ pub fn group(key: &str) -> &'static str {
         "cpu_e"
     } else if p("Tg") {
         "gpu"
-    } else if key == "Ts1P" || key == "TsOP" {
+    } else if key == "Ts1P" || key == "TsOP" || key == "Ts0P" {
         "palm"
-    } else if p("Ts0") || p("Th") {
+    } else if p("Ts0") || p("Th") || key == "TVD0" {
         "soc"
     } else if p("TB") || p("TG") {
         "battery"
@@ -50,9 +55,11 @@ pub fn group(key: &str) -> &'static str {
         "display"
     } else if p("Ta") || key == "TAOL" || key == "TVA0" {
         "air"
+    } else if p("TVS") {
+        "skin"
     } else if p("TC") || p("TI") {
         "io"
-    } else if p("TP") || p("TR") || p("TV") || p("TM") || p("TS") {
+    } else if p("TP") || p("TR") || p("TM") || p("TS") {
         "power"
     } else {
         "other"
@@ -70,7 +77,7 @@ impl Collector for Temps {
         let mut keys = Vec::new();
         for i in 0..n {
             let Some(name) = smc.key_at(i) else { continue };
-            if !name.starts_with('T') {
+            if !name.starts_with('T') || is_excluded(&name) {
                 continue;
             }
             let Some((t, size)) = smc.key_type(&name) else { continue };
@@ -111,7 +118,8 @@ impl Collector for Temps {
         let mut read = 0;
         for k in &self.keys {
             let Some(v) = smc.read_known(k.code, &k.data_type, k.size) else { continue };
-            if !(0.0..200.0).contains(&v) {
+            // コア休止時などに 0.0 ℃ 付近の無効値が返ることがあるため、起動時と同じ有効範囲で弾く
+            if !(5.0..150.0).contains(&v) {
                 continue;
             }
             read += 1;
@@ -165,14 +173,22 @@ mod tests {
         assert_eq!(group("Te04"), "cpu_e");
         assert_eq!(group("Tg0C"), "gpu");
         assert_eq!(group("Ts1P"), "palm");
+        assert_eq!(group("TsOP"), "palm");
+        assert_eq!(group("Ts0P"), "palm");
         assert_eq!(group("Ts0G"), "soc");
+        assert_eq!(group("TVD0"), "soc");
+        assert_eq!(group("TVS0"), "skin");
+        assert_eq!(group("TVSx"), "skin");
         assert_eq!(group("TB0T"), "battery");
         assert_eq!(group("TG0B"), "battery");
         assert_eq!(group("TH0a"), "ssd");
         assert_eq!(group("TD12"), "display");
         assert_eq!(group("TVA0"), "air");
-        assert_eq!(group("TVD0"), "power");
         assert_eq!(group("TCHP"), "io");
         assert_eq!(group("TSCD"), "power");
+        assert_eq!(group("TPD0"), "power");
+        assert!(is_excluded("TR0Z"));
+        assert!(is_excluded("TP0Z"));
+        assert!(!is_excluded("TR1d"));
     }
 }

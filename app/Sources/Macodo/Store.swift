@@ -155,11 +155,14 @@ final class DataStore {
             if let l = try db.query("SELECT detail FROM event WHERE kind = 'keyboard_layout' ORDER BY ts DESC LIMIT 1").first?.first?.string {
                 keyboardLayout = l
             }
-            // sensor 表は v2 から（古い DB では無い）
-            sensors = ((try? db.query("SELECT key, grp, last, last_ts, max, max_ts, min FROM sensor WHERE kind = 'temp' ORDER BY key")) ?? []).map { r in
-                SensorRow(key: r[0].string ?? "", group: r[1].string ?? "other", last: r[2].double ?? 0,
-                          lastAt: Date(timeIntervalSince1970: r[3].double ?? 0), max: r[4].double ?? 0,
-                          maxAt: Date(timeIntervalSince1970: r[5].double ?? 0), min: r[6].double ?? 0)
+            // sensor 表は v2 から（古い DB では無い）。校正定数を除き、最新のグループ分類で正規化する
+            sensors = ((try? db.query("SELECT key, grp, last, last_ts, max, max_ts, min FROM sensor WHERE kind = 'temp' ORDER BY key")) ?? []).compactMap { r in
+                let key = r[0].string ?? ""
+                guard !key.isEmpty, !SensorLayout.excludedKeys.contains(key) else { return nil }
+                let grp = SensorLayout.effectiveGroup(key: key, fallback: r[1].string ?? "other")
+                return SensorRow(key: key, group: grp, last: r[2].double ?? 0,
+                                 lastAt: Date(timeIntervalSince1970: r[3].double ?? 0), max: r[4].double ?? 0,
+                                 maxAt: Date(timeIntervalSince1970: r[5].double ?? 0), min: r[6].double ?? 0)
             }
             events = try db.query("SELECT ts, kind, detail FROM event ORDER BY ts DESC LIMIT 50").map { r in
                 EventRow(date: Date(timeIntervalSince1970: r[0].double ?? 0), kind: r[1].string ?? "", detail: r[2].string)
