@@ -309,6 +309,13 @@ fn modifier_pressed(keycode: i64, flags: u64) -> bool {
     flags & bit != 0
 }
 
+/// keyDown を数えるか。128 以上のキーコード（上段キーの特殊機能）は、システムが同じ入力を
+/// 合成して出し直すことがあるので、物理キーから来たものだけを数える
+/// （音声入力のキー 176 は、Siri.app が src=0 の keyDown をもう 1 回出す。docs/PLATFORM-NOTES.md）。
+fn counts_key_down(keycode: usize, source_state: i64) -> bool {
+    keycode < 128 || source_state == cgevent::SOURCE_STATE_HID
+}
+
 /// 総打鍵数と、前面アプリ別の打鍵数を 1 つ進める。
 fn count_stroke(sh: &Shared) {
     sh.keystrokes.fetch_add(1, Relaxed);
@@ -325,6 +332,9 @@ fn key_handler(sh: Arc<Shared>) -> cgevent::Handler {
                 return;
             }
             let kc = cgevent::integer_field(ev, cgevent::FIELD_KEYCODE) as usize;
+            if !counts_key_down(kc, cgevent::integer_field(ev, cgevent::FIELD_SOURCE_STATE_ID)) {
+                return;
+            }
             let fl = cgevent::flags(ev);
             if sh.keyboard_on.load(Relaxed) {
                 if let Some(a) = sh.keys.get(kc) {
@@ -674,6 +684,16 @@ mod tests {
         assert_eq!(media_key_down(7, 0x0000_0a00), None);
         assert_eq!(media_key_down(8, 0x0063_0a00), None);
         assert_eq!(decode_aux_key(8, 0x0010_0b01), Some((16, false, true)));
+    }
+
+    #[test]
+    fn reposted_special_keys_are_not_counted() {
+        // 物理キーからの音声入力キーは数え、Siri.app が出し直した分（src=0）は数えない
+        assert!(counts_key_down(176, cgevent::SOURCE_STATE_HID));
+        assert!(!counts_key_down(176, 0));
+        // 通常のキーは今までどおり出どころを問わない
+        assert!(counts_key_down(0, 0));
+        assert!(counts_key_down(122, -1));
     }
 
     #[test]

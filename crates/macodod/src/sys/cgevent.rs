@@ -76,6 +76,7 @@ pub const EV_MOUSE_MOVED: u32 = 5;
 pub const EV_LEFT_DRAGGED: u32 = 6;
 pub const EV_RIGHT_DRAGGED: u32 = 7;
 pub const EV_KEY_DOWN: u32 = 10;
+pub const EV_KEY_UP: u32 = 11;
 pub const EV_FLAGS_CHANGED: u32 = 12;
 /// NX_SYSDEFINED。Fn なしで押した明るさ・音量・再生などのキーは keyDown ではなくこれで届く。
 pub const EV_SYSTEM_DEFINED: u32 = 14;
@@ -88,6 +89,12 @@ const EV_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 pub const FIELD_MOUSE_CLICK_STATE: u32 = 1;
 pub const FIELD_KEY_AUTOREPEAT: u32 = 8;
 pub const FIELD_KEYCODE: u32 = 9;
+/// kCGEventSourceUnixProcessID（イベントを作ったプロセス）
+pub const FIELD_SOURCE_PID: u32 = 41;
+/// kCGEventSourceStateID（1 = HID システム、0 = 合成されたセッション、それ以外 = 独自のソース）
+pub const FIELD_SOURCE_STATE_ID: u32 = 45;
+/// kCGEventSourceStateHIDSystemState（物理的な入力装置から来たイベント）
+pub const SOURCE_STATE_HID: i64 = 1;
 pub const FIELD_SCROLL_POINT_DELTA_Y: u32 = 96;
 pub const FIELD_SCROLL_POINT_DELTA_X: u32 = 97;
 pub const FIELD_SCROLL_MOMENTUM_PHASE: u32 = 123;

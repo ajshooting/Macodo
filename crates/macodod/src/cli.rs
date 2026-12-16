@@ -429,36 +429,52 @@ pub fn debug(args: &[String]) -> R {
             use crate::collectors::input::{decode_aux_key, media_key_name};
             use crate::sys::cgevent;
             let secs: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(30.0);
-            let mask = cgevent::mask(&[cgevent::EV_KEY_DOWN, cgevent::EV_FLAGS_CHANGED, cgevent::EV_SYSTEM_DEFINED]);
-            let handler: cgevent::Handler = Box::new(|etype, ev| match etype {
-                cgevent::EV_KEY_DOWN => {
-                    let kc = cgevent::integer_field(ev, cgevent::FIELD_KEYCODE);
-                    if kc >= 96 || matches!(kc, 64 | 72 | 73 | 74 | 79 | 80 | 90) {
-                        let rep = cgevent::integer_field(ev, cgevent::FIELD_KEY_AUTOREPEAT);
-                        println!("keyDown     keycode={kc:<4} repeat={rep} flags={:#010x}", cgevent::flags(ev));
+            let mask = cgevent::mask(&[
+                cgevent::EV_KEY_DOWN,
+                cgevent::EV_KEY_UP,
+                cgevent::EV_FLAGS_CHANGED,
+                cgevent::EV_SYSTEM_DEFINED,
+            ]);
+            let t0 = std::time::Instant::now();
+            let handler: cgevent::Handler = Box::new(move |etype, ev| {
+                // 経過時間と、イベントを作ったプロセス・ソース（合成された重複を見分けるため）
+                let head = format!(
+                    "{:>6}ms pid={:<6} src={:<3}",
+                    t0.elapsed().as_millis(),
+                    cgevent::integer_field(ev, cgevent::FIELD_SOURCE_PID),
+                    cgevent::integer_field(ev, cgevent::FIELD_SOURCE_STATE_ID)
+                );
+                match etype {
+                    cgevent::EV_KEY_DOWN | cgevent::EV_KEY_UP => {
+                        let kc = cgevent::integer_field(ev, cgevent::FIELD_KEYCODE);
+                        if kc >= 96 || matches!(kc, 64 | 72 | 73 | 74 | 79 | 80 | 90) {
+                            let rep = cgevent::integer_field(ev, cgevent::FIELD_KEY_AUTOREPEAT);
+                            let kind = if etype == cgevent::EV_KEY_DOWN { "keyDown" } else { "keyUp  " };
+                            println!("{head} {kind}     keycode={kc:<4} repeat={rep} flags={:#010x}", cgevent::flags(ev));
+                        }
                     }
-                }
-                cgevent::EV_FLAGS_CHANGED => {
-                    let kc = cgevent::integer_field(ev, cgevent::FIELD_KEYCODE);
-                    if kc == 63 {
-                        println!("flagsChanged keycode=63 (fn) flags={:#010x}", cgevent::flags(ev));
+                    cgevent::EV_FLAGS_CHANGED => {
+                        let kc = cgevent::integer_field(ev, cgevent::FIELD_KEYCODE);
+                        if kc == 63 {
+                            println!("{head} flagsChanged keycode=63 (fn) flags={:#010x}", cgevent::flags(ev));
+                        }
                     }
-                }
-                cgevent::EV_SYSTEM_DEFINED => {
-                    let st = cgevent::integer_field(ev, cgevent::FIELD_SYSDEF_SUBTYPE);
-                    let d1 = cgevent::integer_field(ev, cgevent::FIELD_SYSDEF_DATA1);
-                    match decode_aux_key(st, d1) {
-                        Some((t, down, rep)) => println!(
-                            "sysDefined  keytype={t:<3} {} repeat={} name={}",
-                            if down { "down" } else { "up  " },
-                            rep as u8,
-                            media_key_name(t).unwrap_or("(数えない)")
-                        ),
-                        None if st != 7 => println!("sysDefined  subtype={st} data1={d1:#x}"),
-                        None => {}
+                    cgevent::EV_SYSTEM_DEFINED => {
+                        let st = cgevent::integer_field(ev, cgevent::FIELD_SYSDEF_SUBTYPE);
+                        let d1 = cgevent::integer_field(ev, cgevent::FIELD_SYSDEF_DATA1);
+                        match decode_aux_key(st, d1) {
+                            Some((t, down, rep)) => println!(
+                                "{head} sysDefined  keytype={t:<3} {} repeat={} name={}",
+                                if down { "down" } else { "up  " },
+                                rep as u8,
+                                media_key_name(t).unwrap_or("(数えない)")
+                            ),
+                            None if st != 7 => println!("{head} sysDefined  subtype={st} data1={d1:#x}"),
+                            None => {}
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             });
             let tap = cgevent::EventTap::start("debug-keys", mask, handler)?;
             println!("{secs} 秒間、上段のキー（明るさ・音量・再生など）や fn を押してください。文字キーは表示しません。");
