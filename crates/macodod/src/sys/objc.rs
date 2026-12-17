@@ -3,6 +3,7 @@
 //!
 //! - NSPasteboard.general.changeCount（中身は読まない）
 //! - NSWorkspace の前面アプリ、`NSWorkspaceDidActivateApplicationNotification` の購読
+//! - CoreWLAN（`sys::wifi`）もここの小道具を使う
 //!
 //! `objc_msgSend` は呼ぶたびに正しい関数型へ transmute して使う（arm64 では可変長引数として呼べない）。
 //! 通知はメインスレッドの CFRunLoop で届く（main.rs がメインスレッドで run loop を回す）。
@@ -11,7 +12,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-type Id = *mut c_void;
+pub(super) type Id = *mut c_void;
 type Sel = *mut c_void;
 
 #[link(name = "objc")]
@@ -36,17 +37,17 @@ unsafe extern "C" {
     static _NSConcreteGlobalBlock: c_void;
 }
 
-fn sel(name: &str) -> Sel {
+pub(super) fn sel(name: &str) -> Sel {
     let c = CString::new(name).expect("selector");
     unsafe { sel_registerName(c.as_ptr()) }
 }
 
-fn class(name: &str) -> Id {
+pub(super) fn class(name: &str) -> Id {
     let c = CString::new(name).expect("class");
     unsafe { objc_getClass(c.as_ptr()) }
 }
 
-unsafe fn send0(obj: Id, s: &str) -> Id {
+pub(super) unsafe fn send0(obj: Id, s: &str) -> Id {
     if obj.is_null() {
         return std::ptr::null_mut();
     }
@@ -54,7 +55,7 @@ unsafe fn send0(obj: Id, s: &str) -> Id {
     f(obj, sel(s))
 }
 
-unsafe fn send0_isize(obj: Id, s: &str) -> isize {
+pub(super) unsafe fn send0_isize(obj: Id, s: &str) -> isize {
     let f: extern "C" fn(Id, Sel) -> isize = unsafe { std::mem::transmute(objc_msgSend as *const ()) };
     f(obj, sel(s))
 }
@@ -68,7 +69,7 @@ unsafe fn send1(obj: Id, s: &str, a: Id) -> Id {
 }
 
 /// NSString → String
-unsafe fn nsstring(s: Id) -> Option<String> {
+pub(super) unsafe fn nsstring(s: Id) -> Option<String> {
     if s.is_null() {
         return None;
     }
@@ -77,9 +78,9 @@ unsafe fn nsstring(s: Id) -> Option<String> {
     if p.is_null() { None } else { Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()) }
 }
 
-struct Pool(*mut c_void);
+pub(super) struct Pool(*mut c_void);
 impl Pool {
-    fn new() -> Pool {
+    pub(super) fn new() -> Pool {
         Pool(unsafe { objc_autoreleasePoolPush() })
     }
 }

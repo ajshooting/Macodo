@@ -58,6 +58,7 @@ enum Snapshot {
         render(LidAngleView(), "lid")
         render(DevicesView(), "devices")
         render(KeyboardView(), "keyboard")
+        render(SettingsView(), "settings")
         if !s.sensors.isEmpty {
             let scene = TempScene(sensors: s.sensors, lidAngle: s.latest["lid.angle_deg"] ?? 110)
             scene.update(values: Dictionary(uniqueKeysWithValues: s.sensors.map { ($0.key, $0.last) }), selected: nil)

@@ -20,6 +20,12 @@ struct DevicesView: View {
                 RankingList(title: "外部ディスプレイ", rows: store.dims("display.dev.connected_s", limit: 10), unit: "s")
                 RankingList(title: "音声出力デバイス", rows: store.dims("audio.dev.playing_s", limit: 10), unit: "s")
             }
+            if store.isEnabled("wifi") || !wifiTime.isEmpty {
+                HStack(alignment: .top, spacing: 30) {
+                    RankingList(title: "Wi‑Fi ネットワーク（通信量）", rows: wifiBytes, unit: "bytes")
+                    RankingList(title: "Wi‑Fi ネットワーク（接続時間）", rows: wifiTime, unit: "s")
+                }
+            }
             HStack(alignment: .top, spacing: 30) {
                 RankingList(title: "マイク", rows: store.dims("mic.dev.active_s", limit: 10), unit: "s")
                 RankingList(title: "カメラ", rows: store.dims("camera.dev.active_s", limit: 10), unit: "s")
@@ -33,6 +39,17 @@ struct DevicesView: View {
                 .frame(height: 180)
             }
         }
+    }
+
+    private var wifiTime: [DimRow] { store.dims("wifi.ssid.connected_s", limit: 10) }
+
+    /// SSID ごとの受信 + 送信
+    private var wifiBytes: [DimRow] {
+        var sum: [String: Double] = [:]
+        for k in ["wifi.ssid.rx_bytes", "wifi.ssid.tx_bytes"] {
+            for r in store.dims(k, limit: 100) { sum[r.key, default: 0] += r.value }
+        }
+        return sum.map { DimRow(key: $0.key, label: nil, value: $0.value) }.sorted { $0.value > $1.value }.prefix(10).map { $0 }
     }
 
     private func volumeLabel(_ k: String) -> String {

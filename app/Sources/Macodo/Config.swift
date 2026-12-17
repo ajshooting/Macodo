@@ -52,10 +52,11 @@ enum ConfigFile {
         _ = try FileManager.default.replaceItemAt(Paths.config, withItemAt: tmp)
     }
 
-    static func isEnabled(_ obj: [String: Any], collector: String) -> Bool {
+    /// config.json に書かれたオン/オフ。書かれていなければ nil（既定はデーモンが知っている。DataStore.isEnabled）。
+    static func explicitEnabled(_ obj: [String: Any], collector: String) -> Bool? {
         let cols = obj["collectors"] as? [String: Any]
         let c = cols?[collector] as? [String: Any]
-        return (c?["enabled"] as? Bool) ?? true
+        return c?["enabled"] as? Bool
     }
 
     static func setEnabled(_ collector: String, _ on: Bool) throws {

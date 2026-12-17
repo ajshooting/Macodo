@@ -5,6 +5,7 @@ use std::ffi::{CStr, c_char, c_int};
 unsafe extern "C" {
     fn notify_register_check(name: *const c_char, out_token: *mut c_int) -> u32;
     fn notify_get_state(token: c_int, state64: *mut u64) -> u32;
+    fn notify_check(token: c_int, check: *mut c_int) -> u32;
     fn notify_cancel(token: c_int) -> u32;
     static kOSThermalNotificationPressureLevelName: *const c_char;
 }
@@ -24,6 +25,14 @@ impl NotifyToken {
         let status = unsafe { notify_get_state(self.0, &mut v) };
         if status == 0 { Some(v) } else { None }
     }
+
+    /// 前回の呼び出しから通知が来たか（初回は true）。共有メモリを見るだけで、IPC はしない。
+    /// 読めなかったときも true を返す（呼び出し側で読み直させるため）。
+    pub fn check(&self) -> bool {
+        let mut changed: c_int = 0;
+        let status = unsafe { notify_check(self.0, &mut changed) };
+        status != 0 || changed != 0
+    }
 }
 
 impl Drop for NotifyToken {
@@ -33,6 +42,9 @@ impl Drop for NotifyToken {
         }
     }
 }
+
+/// `kNotifySCNetworkChange`（notify_keys.h）。configd がネットワーク構成の変化（接続先の切り替えなど）で送る。
+pub const NETWORK_CHANGE: &CStr = c"com.apple.system.config.network_change";
 
 /// `kOSThermalNotificationPressureLevelName`（"com.apple.system.thermalpressurelevel"）。
 pub fn thermal_pressure_name() -> &'static CStr {

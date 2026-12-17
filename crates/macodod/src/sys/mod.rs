@@ -20,6 +20,7 @@ pub mod runloop;
 pub mod signals;
 pub mod smc;
 pub mod sysctl;
+pub mod wifi;
 
 use macodo_core::store::{BootInfo, DeviceInfo};
 

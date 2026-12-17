@@ -105,13 +105,17 @@ impl Config {
         self
     }
 
-    /// コレクターが有効か。設定に無いものは既定で有効。オフにできないものは常に有効。
+    /// コレクターが有効か。設定に無いものは registry の `default_enabled`（任意の機能だけ既定でオフ）。
+    /// オフにできないものは常に有効。
     pub fn is_enabled(&self, collector_id: &str) -> bool {
-        if let Some(def) = registry::collector(collector_id)
-            && !def.toggleable {
-                return true;
-            }
-        self.collectors.get(collector_id).map(|c| c.enabled).unwrap_or(true)
+        let def = registry::collector(collector_id);
+        if def.is_some_and(|d| !d.toggleable) {
+            return true;
+        }
+        self.collectors
+            .get(collector_id)
+            .map(|c| c.enabled)
+            .unwrap_or_else(|| def.is_none_or(|d| d.default_enabled))
     }
 
     pub fn set_enabled(&mut self, collector_id: &str, enabled: bool) {
@@ -138,6 +142,16 @@ mod tests {
         let out = serde_json::to_value(&c).unwrap();
         assert_eq!(out["ui"]["theme"], "dark");
         assert_eq!(out["collectors"]["network"]["future_opt"], 3);
+    }
+
+    #[test]
+    fn opt_in_collector_is_off_until_enabled() {
+        let mut c = Config::default();
+        assert!(!c.is_enabled("wifi"));
+        c.set_enabled("wifi", true);
+        assert!(c.is_enabled("wifi"));
+        // 知らない機能（新しいアプリが書いたもの等）は既定でオン
+        assert!(c.is_enabled("future_collector"));
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub struct CollectorDef {
     pub permission: Option<&'static str>,
     /// false のものは設定でオフにできない（Macodo 自身の負荷計測など）。
     pub toggleable: bool,
+    /// config.json に書かれていないときにオンか。false は任意の機能（ユーザーがオンにしたときだけ記録する）。
+    pub default_enabled: bool,
 }
 
 pub const COLLECTORS: &[CollectorDef] = &[
@@ -61,6 +63,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "起動・スリープ・アクティブ/アイドル・画面ロックの時間",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "thermal",
@@ -68,6 +71,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "熱圧迫レベルごとの滞在時間",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "temps",
@@ -75,6 +79,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "SMC の温度センサー（約 170 個）を 15 秒ごとに読み、部品ごとの最高温度と、センサーごとの最高・最低を記録",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "power",
@@ -82,6 +87,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "マシン全体の消費電力（W）と電力量（J）、ACアダプタからの入力電力量（SMC の PSTR / PDTR）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "soc_energy",
@@ -89,6 +95,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "IOReport の Energy Model（macOS 27 では GPU のみ取得可能）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "fans",
@@ -96,6 +103,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "総回転数・稼働時間・回転数（ファンの無い機種では非対応）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "battery",
@@ -103,6 +111,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "劣化推移、AC/バッテリー駆動時間、充電時間、ケーブル抜き差し、アダプタW数",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "lid",
@@ -110,6 +119,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "開閉回数、フタを閉じたまま稼働した時間",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "lid_angle",
@@ -117,6 +127,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "ヒンジの角度センサーで、フタを何度に開いて使っているか（5 秒ごと）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "network",
@@ -124,6 +135,15 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "送受信バイト数・パケット数・エラー数（インターフェース別）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
+    },
+    CollectorDef {
+        id: "wifi",
+        title: "Wi‑Fi ネットワーク別",
+        description: "接続していた Wi‑Fi ネットワーク（SSID）ごとの通信量と接続時間（任意。位置情報サービスの許可が必要だが、位置そのものは読まない。内訳は 1 時間単位）",
+        permission: Some("location"),
+        toggleable: true,
+        default_enabled: false,
     },
     CollectorDef {
         id: "memory",
@@ -131,6 +151,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "ページイン/アウト、スワップ、圧縮",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "disk",
@@ -138,6 +159,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "ディスク別の読み書きバイト数と回数",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "ssd_health",
@@ -145,6 +167,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "NVMe SMART: 寿命消費率・出荷時からの総書き込み量・通電時間など（1 時間ごと）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "storage",
@@ -152,6 +175,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "起動ボリュームの空き容量の推移",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "keyboard",
@@ -159,6 +183,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "総打鍵数・キー別の回数・アプリ別の打鍵数（文字や順序は記録しない。内訳は 1 時間単位）",
         permission: Some("input_monitoring"),
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "shortcuts",
@@ -166,6 +191,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "Cmd / Ctrl / Option を含むキー操作の回数、コピー・カット・ペースト（Cmd+C/X/V）の回数",
         permission: Some("input_monitoring"),
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "mouse",
@@ -173,6 +199,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "カーソル移動距離（実寸 m）、スクロール距離、クリック数",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "clipboard",
@@ -180,6 +207,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "クリップボードの更新回数（中身は読まない）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "apps",
@@ -187,6 +215,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "アプリ別の前面時間と、アプリの切り替え回数",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "spaces",
@@ -194,6 +223,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "デスクトップ（操作スペース）を切り替えた回数",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "displays",
@@ -201,6 +231,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "外部ディスプレイ別の接続時間と接続回数",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "usb",
@@ -208,6 +239,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "USB 機器の抜き差しの回数と、機器ごとの接続時間（ハブは除く）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "audio",
@@ -215,6 +247,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "出力デバイス別の再生時間と音量の分布（音声には触れない）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "mic",
@@ -222,6 +255,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "マイクが使われていた時間（音声には触れない）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "camera",
@@ -229,6 +263,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "カメラが使われていた時間（映像には触れない）",
         permission: None,
         toggleable: true,
+        default_enabled: true,
     },
     CollectorDef {
         id: "daemon",
@@ -236,6 +271,7 @@ pub const COLLECTORS: &[CollectorDef] = &[
         description: "デーモン自身の CPU 時間・ウェイクアップ・書き込み量・DB サイズ",
         permission: None,
         toggleable: false,
+        default_enabled: true,
     },
 ];
 
@@ -319,6 +355,10 @@ pub const METRICS: &[MetricDef] = &[
     counter("net.tx_errors", "network", "count"),
     dim_counter("net.if.rx_bytes", "network", "bytes", "netif"),
     dim_counter("net.if.tx_bytes", "network", "bytes", "netif"),
+    // --- wifi: Wi-Fi インターフェースの通信量を、そのときつながっていた SSID に割り振る（内訳は 1 時間単位のみ）
+    dim_counter("wifi.ssid.rx_bytes", "wifi", "bytes", "ssid"),
+    dim_counter("wifi.ssid.tx_bytes", "wifi", "bytes", "ssid"),
+    dim_counter("wifi.ssid.connected_s", "wifi", "s", "ssid"),
     // --- memory
     counter("mem.pagein_bytes", "memory", "bytes"),
     counter("mem.pageout_bytes", "memory", "bytes"),
@@ -433,6 +473,14 @@ mod tests {
         for m in METRICS {
             assert!(collector(m.collector).is_some(), "{} -> unknown collector {}", m.key, m.collector);
         }
+    }
+
+    #[test]
+    fn opt_in_collectors_can_be_turned_off() {
+        for c in COLLECTORS.iter().filter(|c| !c.default_enabled) {
+            assert!(c.toggleable, "{} は既定でオフなのにオンにできない", c.id);
+        }
+        assert!(!collector("wifi").unwrap().default_enabled);
     }
 
     #[test]

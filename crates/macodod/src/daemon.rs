@@ -258,14 +258,21 @@ pub fn run(opts: Options, signals: Receiver<Signal>) -> Result<(), String> {
     }
     d.rec.event(now, "daemon_start", Some(format!("v{VERSION} pid {}", std::process::id())));
     d.reload_config(now, true);
-    // 起動したことをすぐ書く（最初の分の区切りまで「停止中」に見えないように）
+    // 起動したことと各機能の状態をすぐ書く（最初の分の区切りまで「停止中」に見えないように。
+    // アプリは config.json に書かれていない機能の既定のオン/オフを collector_status.enabled から知る）
     let started_kv = [
         ("daemon.pid", std::process::id().to_string()),
         ("daemon.version", VERSION.to_string()),
         ("daemon.started", (now as i64).to_string()),
     ];
-    if let Err(e) = d.store.flush(&FlushBatch { now: now as i64, kv: &started_kv, ..Default::default() }) {
-        log::warn!("起動時の書き込みに失敗: {e}");
+    let statuses: Vec<CollectorStatus> = d.slots.iter().map(|s| s.status()).collect();
+    match d.store.flush(&FlushBatch { now: now as i64, kv: &started_kv, statuses: &statuses, ..Default::default() }) {
+        Ok(()) => {
+            for (s, st) in d.slots.iter_mut().zip(statuses) {
+                s.written = Some(st);
+            }
+        }
+        Err(e) => log::warn!("起動時の書き込みに失敗: {e}"),
     }
 
     let mut last_awake = clock.awake();

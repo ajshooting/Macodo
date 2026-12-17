@@ -568,6 +568,16 @@ pub fn permissions(args: &[String]) -> R {
             println!("許可を求めました: {}", if r { "許可済み" } else { "ダイアログを確認してください" });
         }
     }
+    use crate::sys::wifi::{self, Link};
+    let wifi = match wifi::current().map(|s| s.link) {
+        None => "Wi‑Fi インターフェースがありません".to_string(),
+        Some(Link::Disconnected) => "Wi‑Fi につながっていません（読めるかは分かりません）".to_string(),
+        Some(Link::Connected(s)) => format!("読めます（{s}）"),
+        Some(Link::Hidden) => "読めません（位置情報サービスの許可が必要）".to_string(),
+    };
+    println!("Wi‑Fi のネットワーク名: {wifi}");
+    println!("  任意の機能 wifi に必要です。システム設定 > プライバシーとセキュリティ > 位置情報サービス で「Macodo」を許可してください");
+    println!("  （ターミナルから起動した場合は、そのターミナルの許可で判定されます）。");
     Ok(())
 }
 

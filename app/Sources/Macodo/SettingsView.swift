@@ -113,14 +113,18 @@ struct CollectorRowView: View {
     }
 
     var body: some View {
-        let on = Binding<Bool>(get: { store.isEnabled(c.id) }, set: { store.setEnabled(c.id, $0) })
+        let on = Binding<Bool>(get: { store.isEnabled(c.id) }, set: { v in
+            store.setEnabled(c.id, v)
+            // 位置情報が要る機能をオンにしたら、まだ決めていなければその場で許可を求める
+            if v, c.permission == "location", LocationAccess.shared.undecided { LocationAccess.shared.request() }
+        })
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
                     Text(c.title).font(.headline)
                     Text(badge.0).font(.caption).padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(badge.1.opacity(0.15))).foregroundStyle(badge.1)
-                    if c.permission != nil { Image(systemName: "lock").font(.caption).foregroundStyle(.secondary).help("入力監視の許可が必要") }
+                    if let p = c.permission { Image(systemName: p == "location" ? "location" : "lock").font(.caption).foregroundStyle(.secondary).help(permissionHelp(p)) }
                 }
                 Text(c.description).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let d = c.detail, store.isEnabled(c.id), c.state != "ok" {
@@ -129,11 +133,44 @@ struct CollectorRowView: View {
                 if c.errorCount > 0, let e = c.lastError {
                     Text("エラー \(c.errorCount) 回（最後: \(e)）").font(.caption).foregroundStyle(.red)
                 }
+                if c.permission == "location", store.isEnabled(c.id) {
+                    LocationPermissionView(daemonState: c.state)
+                }
             }
             Spacer()
             Toggle("", isOn: on).toggleStyle(.switch).labelsHidden().disabled(!c.toggleable)
                 .help(c.toggleable ? "" : "Macodo 自身の負荷の記録はオフにできません")
         }
         .padding(.vertical, 10)
+    }
+
+    private func permissionHelp(_ p: String) -> String {
+        switch p {
+        case "location": return "位置情報サービスの許可が必要（Wi‑Fi のネットワーク名を読むためだけに使い、位置は読みません）"
+        default: return "入力監視の許可が必要"
+        }
+    }
+}
+
+/// 位置情報サービスの許可の状態と、許可を求めるボタン（Wi‑Fi ネットワーク別の記録に必要）。
+struct LocationPermissionView: View {
+    let daemonState: String?
+    private var access: LocationAccess { LocationAccess.shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(access.text).font(.caption).foregroundStyle(access.granted ? Color.secondary : Color.orange)
+            if access.undecided {
+                Button("位置情報の利用を許可…") { access.request() }.controlSize(.small)
+            } else if !access.granted {
+                Text("システム設定の「位置情報サービス」で「Macodo」をオンにしてください。").font(.caption).foregroundStyle(.secondary)
+                Button("位置情報サービスの設定を開く") { LocationAccess.openSettings() }.controlSize(.small)
+            } else if daemonState == "permission" {
+                Text("記録側が許可を確かめ直すまで、最大 1 分かかります。").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Wi‑Fi のネットワーク名（SSID）を読むためだけに使います。位置そのものは読みません。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.top, 2)
     }
 }

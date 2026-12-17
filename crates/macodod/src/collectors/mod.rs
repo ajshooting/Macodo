@@ -33,6 +33,7 @@ pub mod system;
 pub mod temps;
 pub mod thermal;
 pub mod usb;
+pub mod wifi;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CollectError {
@@ -132,6 +133,7 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
         Box::new(lid::Lid::default()),
         Box::new(lid_angle::LidAngle::default()),
         Box::new(network::Network),
+        Box::new(wifi::Wifi::default()),
         Box::new(memory::Memory),
         Box::new(disk::Disk),
         Box::new(ssd_health::SsdHealth::default()),

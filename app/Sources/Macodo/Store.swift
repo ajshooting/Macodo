@@ -22,6 +22,8 @@ struct CollectorRow: Identifiable {
     let errorCount: Int64
     let lastError: String?
     let coveredUntil: Date?
+    /// デーモンが今オンとして扱っているか（config.json に書かれていない機能の既定を知るのに使う）
+    let enabledByDaemon: Bool?
 }
 
 struct DimRow: Identifiable {
@@ -134,13 +136,14 @@ final class DataStore {
             collectors = try db.query("""
                 SELECT c.id, c.title, c.description, c.permission, c.toggleable, s.state, s.detail,
                        COALESCE(s.error_count, 0), s.last_error,
-                       (SELECT end_ts FROM coverage WHERE collector = c.id ORDER BY id DESC LIMIT 1)
+                       (SELECT end_ts FROM coverage WHERE collector = c.id ORDER BY id DESC LIMIT 1), s.enabled
                 FROM collector c LEFT JOIN collector_status s ON s.collector = c.id ORDER BY c.sort_order
                 """).map { r in
                 CollectorRow(id: r[0].string ?? "", title: r[1].string ?? "", description: r[2].string ?? "",
                              permission: r[3].string, toggleable: (r[4].int ?? 1) != 0, state: r[5].string,
                              detail: r[6].string, errorCount: r[7].int ?? 0, lastError: r[8].string,
-                             coveredUntil: r[9].int.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+                             coveredUntil: r[9].int.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+                             enabledByDaemon: r[10].int.map { $0 != 0 })
             }
             let kv = Dictionary(uniqueKeysWithValues: try db.query("SELECT key, value FROM kv").compactMap { r -> (String, String)? in
                 guard let k = r[0].string, let v = r[1].string else { return nil }
@@ -333,7 +336,11 @@ final class DataStore {
 
     // MARK: - 設定
 
-    func isEnabled(_ id: String) -> Bool { ConfigFile.isEnabled(config, collector: id) }
+    /// config.json に書かれていればその値。無ければデーモンの扱い（registry の既定。任意の機能は既定でオフ）。
+    func isEnabled(_ id: String) -> Bool {
+        if let v = ConfigFile.explicitEnabled(config, collector: id) { return v }
+        return collectors.first(where: { $0.id == id })?.enabledByDaemon ?? true
+    }
 
     func setEnabled(_ id: String, _ on: Bool) {
         do {

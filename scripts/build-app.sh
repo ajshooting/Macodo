@@ -41,6 +41,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocationUsageDescription</key><string>接続中の Wi‑Fi のネットワーク名（SSID）を読み、ネットワーク別の通信量を記録するために使います。位置そのものは読みません。</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>接続中の Wi‑Fi のネットワーク名（SSID）を読み、ネットワーク別の通信量を記録するために使います。位置そのものは読みません。</string>
+  <key>NSLocationDefaultAccuracyReduced</key><true/>
 </dict>
 </plist>
 PLIST
