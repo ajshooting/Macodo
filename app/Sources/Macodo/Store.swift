@@ -90,16 +90,33 @@ final class DataStore {
     private var db: Database?
     private var lastAutoRestart = Date.distantPast
     private var lastSelfHeal = Date.distantPast
-    /// 自己修復をしたときの知らせ（画面に出す）
+    /// 自己修復をしたときの知らせ（画面に出す）。記録の再開（それより新しい書き込み）を確かめたら消す
     var notice: String?
+    private var noticeAt = Date.distantPast
 
     /// 記録が止まっているか（書き込み間隔 + 2 分 以上、新しい書き込みが無い）
     var recordingStalled: Bool {
         guard let f = lastFlush else { return false }
-        // 書き込み間隔（既定 1 分）+ 2 分 以上書いていなければ止まっている（起動直後は除く）
+        // 書き込み間隔（既定 1 分）+ 2 分 以上書いていなければ止まっている（起動直後は除く）。
+        // 眠っている間は書かないのが正しいので、最後に起きた時刻からも数える（起きた直後に誤って止まったと判定しない）
         let limit = Double(max(1, configInt(["flush_every_minutes"], default: 1)) * 60 + 120)
         let since = daemonStarted.map { Date().timeIntervalSince($0) } ?? .infinity
-        return Date().timeIntervalSince(f) > limit && (!daemonAlive || since > limit)
+        let awake = Self.lastWake().map { Date().timeIntervalSince($0) } ?? .infinity
+        return Date().timeIntervalSince(f) > limit && awake > limit && (!daemonAlive || since > limit)
+    }
+
+    /// 最後にスリープから起きた時刻（`kern.waketime`。デーモンと同じ値）
+    static func lastWake() -> Date? {
+        var tv = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.waketime", &tv, &size, nil, 0) == 0, tv.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1e6)
+    }
+
+    /// 知らせを出す（記録が再開したら refresh で消える）
+    func setNotice(_ text: String) {
+        notice = text
+        noticeAt = Date()
     }
 
     private func open() throws -> Database {
@@ -154,6 +171,7 @@ final class DataStore {
             daemonVersion = kv["daemon.version"]
             daemonStarted = kv["daemon.started"].flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
             daemonAlive = daemonPid.map { kill($0, 0) == 0 } ?? false
+            if notice != nil, let f = lastFlush, f > noticeAt { notice = nil }
             longestUptime = try db.query("SELECT MAX(last_seen - boot_ts) FROM boot_session").first?.first?.double
             if let l = try db.query("SELECT detail FROM event WHERE kind = 'keyboard_layout' ORDER BY ts DESC LIMIT 1").first?.first?.string {
                 keyboardLayout = l
@@ -213,9 +231,9 @@ final class DataStore {
         lastSelfHeal = Date()
         do {
             try Agent.reregister()
-            notice = "記録が止まっていたので、自動起動を登録し直しました。"
+            setNotice("記録が止まっていたので、自動起動を登録し直しました。")
         } catch {
-            notice = "記録が止まっています。設定の「常駐と許可」から自動起動を有効にし直してください（\(error.localizedDescription)）"
+            setNotice("記録が止まっています。設定の「常駐と許可」から自動起動を有効にし直してください（\(error.localizedDescription)）")
         }
     }
 
